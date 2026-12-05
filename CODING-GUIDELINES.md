@@ -42,6 +42,10 @@ Three layers plus an edge layer; **dependencies point inward**.
 
 - **Pydantic v2** for request and response models — validate at the boundary. Keep API models and
   persistence shapes separable; they may coincide for simple CRUD.
+  Every model extends `models/base.FrozenModel`, never `BaseModel` directly: models are read-only
+  once validated, and freezing makes an accidental assignment raise instead of silently changing a
+  value another layer already read. Derive a changed copy with `model_copy(update=...)`, passing
+  constructed models rather than dicts, since that call skips validation.
 - **Raw SQL over pymysql, no ORM.** Parameterized queries only; never format a value into SQL.
   Interpolating a *table name* is acceptable only from a fixed allow-list (as
   `_ownership.owns_row` does).
