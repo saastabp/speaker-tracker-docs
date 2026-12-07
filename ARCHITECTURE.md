@@ -695,6 +695,8 @@ frontend/src/
   dates.ts      date parsing/formatting; format.ts money
   emailHtml.ts  sanitizing (received mail, Markdown previews); markdown.ts parse only
   fileNames.ts  name split for the materials form; the file-kind badge
+  changelog.ts  reads, checks and stamps CHANGELOG.md — for the version-history modal, the
+                release script (frontend/scripts/release.ts) and the guard test
 ```
 
 | Path | Page |
@@ -717,6 +719,15 @@ refresh. Window-focus refetching is off, so every write must invalidate what it 
 
 **Server-owned ordering.** Stage order, labels and funnel composition come from `/catalogs` and
 `/funnel`; the frontend never hardcodes a stage name.
+
+**Version history is built in, not fetched.** The version label at the foot of the sidebar opens the
+release history. `frontend/CHANGELOG.md` is imported into the main bundle at build time (`?raw`), so
+a build always shows the history it was built with: it cannot 404, be served stale from a cache, or
+describe another deploy. A lazy chunk would save a few kilobytes and add a failure — a tab left open
+across a deploy asks for a chunk the deploy has removed. The modal shows released versions only,
+rendered through `SafeHtml` like any other Markdown; `[Unreleased]` and the maintainers' notes stay
+out. `changelog.ts` is the only parser of the file, and it has no imports, so the release script
+can load it directly into Node.
 
 **Look.** Light theme by default; sans-serif throughout; the brand is carried by colour — navy
 `#1F3B4D` nav rail and headings, terracotta `#C2483A` primary actions, gold `#D9A02C` accents,
@@ -746,8 +757,11 @@ framework and `os.environ` in core; `backend/src/common/.ruff.toml` bans `core`,
 `handlers`, `models` and `migrations` in common.
 
 **Frontend**: `tsc` and vitest (run in `TZ=Pacific/Honolulu`, so date bugs that only show far from
-UTC show up). **Infra**: jest over the synthesized stacks — authorizer wiring, the single poller, the
-alarms and their topic, cross-stack references, the policy-size guard, the CloudFront Functions.
+UTC show up). `changelog.test.ts` guards `CHANGELOG.md`: it must parse, its newest release must be
+the package version, and versions and dates only go forward. **Playwright** end-to-end tests
+(`frontend/e2e/`) drive a fresh sandbox build in Chromium with the API stubbed; they run locally,
+not in CI yet. **Infra**: jest over the synthesized stacks — authorizer wiring, the single poller,
+the alarms and their topic, cross-stack references, the policy-size guard, the CloudFront Functions.
 
 **CI** (`.github/workflows/ci.yml`) runs on pull requests and on pushes to `main` and `slices/**`:
 

@@ -221,6 +221,11 @@ and the frontend uses the bounds the server sends.
   other's tables and produce convincing fake failures.
 - **Frontend: vitest** for pure logic (helpers, rules exported from pages), run in
   `TZ=Pacific/Honolulu` so date bugs at a negative UTC offset show up.
+- **Frontend: Playwright** for behaviour that only a real browser shows, in `frontend/e2e/` as
+  `<feature>.e2e.ts` (the suffix keeps them out of vitest). `npm run test:e2e` builds the sandbox
+  bundle fresh and serves it with `vite preview`; the sandbox's dev sign-in needs no Cognito, and
+  tests stub `/api/**`, so nothing reaches AWS. **Local only** — CI does not run them yet.
+  `@playwright/test` is pinned to an exact version, because each version drives one browser build.
 - **Infra: jest** over the synthesized stacks. Assert a resource's **value** — its wiring, pattern,
   threshold — not merely that it exists; several real outages synthesized cleanly and deployed green.
 - **A regression test must fail against the old code.** Prove it (revert the fix, or mutate the
@@ -243,3 +248,8 @@ and the frontend uses the bounds the server sends.
   publish if it finds one — a new kind of real value belongs in its pattern list. Keep every link
   inside `docs/` relative to `docs/`, so the copy works unchanged. Operational specifics belong in
   code (`infra/cdk/lib/config.ts`) or in the untracked `docs/OPERATIONS.local.md`.
+- **A change people will notice adds a line to `frontend/CHANGELOG.md`** under `## [Unreleased]`,
+  in the same change. Write it for the people who use the app, not in developer terms; internal work
+  gets at most one plain "behind-the-scenes" line. The section it goes under decides the next
+  version number (see [OPERATIONS.md](OPERATIONS.md#1-deploying)), and the app shows the released
+  entries as its version history.

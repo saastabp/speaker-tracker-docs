@@ -39,14 +39,22 @@ Deploys are manual; CI never deploys.
    production deploy will apply, compare what **production** is running with what is shipping — not
    just the last commit, which may not be the only undeployed one.
 
-**Version bumps.** The version shown in the footer comes only from `frontend/package.json`:
+**Releases.** The version shown at the foot of the sidebar comes only from `frontend/package.json`,
+and every version has an entry in `frontend/CHANGELOG.md`, which the app shows as its version
+history. Changes are added under `## [Unreleased]` as they are made. To release them:
 
 ```bash
 cd frontend
-npm version <x.y.z> --no-git-tag-version   # updates package.json and both lockfile entries
+npm run release                  # shows the next version and why; changes nothing
+npm run release -- --apply       # sets it in package.json and the lockfile, dates the changelog
 ```
 
-Commit, then deploy. Never edit the lockfile's version by hand.
+The bump follows the `[Unreleased]` sections — `Breaking` or `Removed` is major, `Added` minor,
+anything else patch — unless `--apply --bump major|minor|patch`, or a `<!-- release: … -->` line
+under `[Unreleased]`, chooses otherwise. An empty `[Unreleased]` is refused. Commit `package.json`,
+`package-lock.json` and `CHANGELOG.md` together, then deploy. Never edit the lockfile's version by
+hand. A frontend test fails when the newest changelog release is not the package version, so a bump
+without its history, or history without its bump, cannot pass CI.
 
 ---
 
@@ -55,6 +63,7 @@ Commit, then deploy. Never edit the lockfile's version by hand.
 All of these are read-only.
 
 - **Footer** shows `v<version> · <sha> · <env>` with the expected commit and no `-dirty`.
+  Selecting it opens the version history with that version marked *(current)*.
 - **Migrations** — the `migrate` log for the deploy, or `SELECT version, status FROM
   schema_migrations ORDER BY version DESC LIMIT 3;`.
 - **Strict mode** — each function logs `Opened RDS connection sql_mode=ONLY_FULL_GROUP_BY,…` on a new
