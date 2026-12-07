@@ -46,6 +46,14 @@ Three layers plus an edge layer; **dependencies point inward**.
   once validated, and freezing makes an accidental assignment raise instead of silently changing a
   value another layer already read. Derive a changed copy with `model_copy(update=...)`, passing
   constructed models rather than dicts, since that call skips validation.
+- **A response model never subclasses its input.** It declares its own fields, with no
+  constraints and no validators, so a read reports the row as stored: tightening a write rule
+  cannot turn reading an older row into an error (a 400 on a GET). Declare stored columns without
+  defaults, so a column missing from a SELECT fails loudly instead of reading as null, which the
+  next full-replace save would write back. Every field an input writes comes back on its
+  response. `tests/test_response_models.py` enforces the inheritance, constraint and field rules
+  by discovering models by name: a new `…Input` fails until it is paired with its response or
+  excused there with a reason.
 - **Raw SQL over pymysql, no ORM.** Parameterized queries only; never format a value into SQL.
   Interpolating a *table name* is acceptable only from a fixed allow-list (as
   `_ownership.owns_row` does).
@@ -109,6 +117,7 @@ Three layers plus an edge layer; **dependencies point inward**.
   | AWS region resolution | `common.aws.resolve_region` |
   | Address parsing, domains, sender identity | `core.email_headers` (`address_list`, `normalize_address`, `address_domain`, `sender_domain`, `sender_address`) |
   | Ownership checks | `repositories._ownership.owns_row` and the `validate_*` wrappers |
+  | Model fields as query parameters, for columns that map 1:1 | `repositories._sql.plain_values` |
   | Upload keys | `common.storage.upload_key` |
   | Boolean / choice query parameters | `handlers.params.query_bool`, `query_choice`, `path_int` |
   | Duplicate-key detection | `pymysql.constants.ER.DUP_ENTRY` |
