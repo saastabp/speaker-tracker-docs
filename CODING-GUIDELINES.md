@@ -183,6 +183,12 @@ Three layers plus an edge layer; **dependencies point inward**.
 - **Request types mirror the backend models.** Each `api/*.ts` module says which backend model it
   mirrors; keep required fields required on both sides (the send's `idempotency_key` is required in
   both so the compiler finds every call site).
+- **Node is pinned.** `.nvmrc` names one exact version and CI's `setup-node` reads it, so local
+  builds and CI run the same Node. The release script and `cdk synth` run TypeScript files with
+  Node's built-in type stripping, which Ubuntu's apt build of Node lacks — use nvm's. To change it:
+  `nvm install <version>`, then `npm install -g npm@<engines.npm>` (each Node install has its own
+  npm), update `.nvmrc`, and run both CI jobs' steps before committing. Bump it for Node security
+  releases; nothing else will.
 - **npm is pinned.** `frontend/` and `infra/cdk/` pin the same exact `engines.npm`, and each
   `.npmrc` sets `engine-strict`, so any other npm refuses to install — the npm that writes
   `package-lock.json` is the npm CI installs with. To change it: update both pins,
