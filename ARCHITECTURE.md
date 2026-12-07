@@ -768,7 +768,11 @@ the alarms and their topic, cross-stack references, the policy-size guard, the C
 | Job | Steps |
 |---|---|
 | backend | `ruff check`, `ruff format --check`, a grep that bans `Connection.ping()`, `pytest` against a `mysql:8.4` service |
-| frontend | typecheck, vitest, production and sandbox builds |
-| infra | typecheck, `cdk synth --all` (credential-free, builds the real Lambda bundle), jest |
+| frontend | the pinned npm, typecheck, vitest, production and sandbox builds |
+| infra | the pinned npm, typecheck, `cdk synth --all` (credential-free, builds the real Lambda bundle), jest |
+
+Both npm jobs first install the npm version that `engines.npm` pins
+([CODING-GUIDELINES.md §6](CODING-GUIDELINES.md#6-frontend)); Node 22's bundled npm is older, and
+the projects' `.npmrc` refuses it.
 
 **There is no deploy step.** Deploys are manual — see [OPERATIONS.md](OPERATIONS.md).

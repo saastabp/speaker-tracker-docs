@@ -183,6 +183,16 @@ Three layers plus an edge layer; **dependencies point inward**.
 - **Request types mirror the backend models.** Each `api/*.ts` module says which backend model it
   mirrors; keep required fields required on both sides (the send's `idempotency_key` is required in
   both so the compiler finds every call site).
+- **npm is pinned.** `frontend/` and `infra/cdk/` pin the same exact `engines.npm`, and each
+  `.npmrc` sets `engine-strict`, so any other npm refuses to install — the npm that writes
+  `package-lock.json` is the npm CI installs with. To change it: update both pins,
+  `npm install -g npm@<version>`, run `npm install --package-lock-only` in both folders, and commit
+  the four files together; CI installs whatever `engines.npm` says.
+- **Dependency install scripts are denied unless approved with a reason.** `allowScripts` in
+  `package.json` records each decision; `npm install-scripts ls` lists unreviewed ones. esbuild's is
+  denied: it only swaps esbuild's command-line tool for the native binary, and vite uses esbuild's
+  API, which finds the binary without it. Approve a script only when the package does not work
+  without it, and say why in the commit.
 
 ---
 
