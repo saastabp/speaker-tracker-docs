@@ -21,7 +21,10 @@ Deploys are manual; CI never deploys.
    typecheck, vitest and build; infra typecheck and jest.
 2. **Commit first.** The Frontend stack builds the SPA during synth and stamps the footer with the
    commit (`v<version> · <sha> · <env>`), adding `-dirty` if the working tree has *any* uncommitted
-   change. A dirty stamp points at no reviewable commit.
+   change. A dirty stamp points at no reviewable commit. The commit is part of the frontend
+   asset's hash, so that a build cached from an earlier commit is never deployed under the wrong
+   stamp. As a result every new commit rebuilds and redeploys the SPA, even when only the backend
+   changed: `cdk diff` always shows the Frontend stack's asset changing, and that is expected.
 3. **Sandbox, then production:**
 
    ```bash
