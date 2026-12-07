@@ -763,13 +763,13 @@ the package version, and versions and dates only go forward. **Playwright** end-
 not in CI yet. **Infra**: jest over the synthesized stacks — authorizer wiring, the single poller,
 the alarms and their topic, cross-stack references, the policy-size guard, the CloudFront Functions.
 
-**CI** (`.github/workflows/ci.yml`) runs on pull requests and on pushes to `main` and `slices/**`:
+**CI** (`.github/workflows/ci.yml`) runs on pull requests and on every branch push:
 
 | Job | Steps |
 |---|---|
 | backend | `ruff check`, `ruff format --check`, a grep that bans `Connection.ping()`, `pytest` against a `mysql:8.4` service |
 | frontend | the pinned npm, typecheck, vitest, production and sandbox builds |
-| infra | the pinned npm, typecheck, `cdk synth --all` (credential-free, builds the real Lambda bundle), jest |
+| infra | the pinned npm, typecheck, `cdk synth` (every stack, credential-free, builds the real Lambda bundle), jest |
 
 Both npm jobs run the exact Node that `.nvmrc` pins, then install the npm version that
 `engines.npm` pins ([CODING-GUIDELINES.md §6](CODING-GUIDELINES.md#6-frontend)); Node 22's bundled
