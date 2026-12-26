@@ -50,8 +50,10 @@ effort and conversion was the weakest part of the speaker's process before the a
 ### The pipeline
 
 - **Kanban board** — one card per gig: `Researching → Outreach Sent → In Conversation → Pitched →
-  Booked → Delivered`, moved by drag and drop. Every move is journaled; the journal drives the funnel
-  and the targets.
+  Booked → Recorded → Delivered`, moved by drag and drop. Every move is journaled; the journal drives
+  the funnel and the targets.
+- **Recorded** — for a podcast that has been recorded but not published, which can take months. The gig
+  stays on the board, paid or not; for a podcast, **Delivered means published**. A live gig skips it.
 - **Opportunity detail** — venue, talk, format, event date, money, the people on the gig (with a role
   such as introducer or coordinator, and a *lead on this gig* flag), dated notes, the lifecycle, and
   response counters.
@@ -161,6 +163,7 @@ ordinary mail client; both see the same mail.
   stage during the period; *venues researched* counts venues that **became** research-ready; only
   prospecting outreach counts.
 - **The funnel counts "reached or beyond"**, so a gig that skipped a stage still counts for it.
+  A Lost gig counts only up to the furthest stage it reached.
 - **Received mail never counts as outreach.** Outreach is outbound; a long logistics thread with a
   booked venue does not inflate the outreach target.
 - **Threads close explicitly.** Nothing assumes a sent email is owed a reply. A thread closes when the

@@ -179,6 +179,11 @@ never booked.
 **A delivered gig stays on the board until it is paid** *(2026-07)*. *Why:* closing on delivery would
 hide money still owed.
 
+**Recorded is a stage between Booked and Delivered** *(2026-12)*. *Why:* a podcast can wait months
+between recording and publication. Marked Delivered it looked public, and a pro bono one closed and left
+the board. The column shows for every gig, and live gigs skip it. The funnel shows it, because how many
+are waiting is worth seeing.
+
 **The fee field records value on unpaid gigs; only paid gigs count as money** *(2026-10)*. *Why:* the
 value of a trade or pro bono engagement matters for tax reporting, but it was never received.
 Received and History's collected total both require comp type *paid* and payment status *paid*.

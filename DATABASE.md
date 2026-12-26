@@ -4,7 +4,7 @@
 over TLS with IAM database authentication. Every table is `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 COLLATE=utf8mb4_0900_ai_ci` (one column-level exception, §5).
 
-**The schema is exactly what `backend/src/migrations/0001`–`0017` build.** This document describes
+**The schema is exactly what `backend/src/migrations/0001`–`0018` build.** This document describes
 it and explains why it is shaped that way; when the two disagree, the migrations win and this file
 is the bug. Migrations are applied by `migrations/runner.py` (§6).
 
@@ -695,7 +695,7 @@ or replacing a file never changes mail already sent.
 | `warmth_tiers` | cold, lukewarm, warm | — |
 | `contact_roles` | primary, introducer, coordinator, backup | — |
 | `opportunity_formats` | workshop, keynote, podcast_spot, expo_table, panel, other | — |
-| `opportunity_statuses` | researching, outreach_sent, in_conversation, pitched, booked, delivered, cancelled, lost | `is_terminal` |
+| `opportunity_statuses` | researching, outreach_sent, in_conversation, pitched, booked, recorded *(seeded in `0018`)*, delivered, cancelled, lost | `is_terminal` |
 | `opportunity_response_types` | legacy_spark_chat, discovery, booklet *(seeded in `0015`)* | — |
 | `comp_types` | paid, pro_bono, trade | — |
 | `payment_statuses` | unbilled, invoiced, partial, paid, n_a | `is_settled` |
@@ -704,7 +704,7 @@ or replacing a file never changes mail already sent.
 | `message_template_kinds` | cold_pitch, power_partner_intro *(seeded in `0005`)* | — |
 | `target_types` | venues_researched, outreaches, pitches, bookings | — |
 
-Every catalog except the two marked is seeded in `0001`, even where its entity arrives later.
+Every catalog and value is seeded in `0001` except those marked, even where its entity arrives later.
 `0007` changed only `target_types` display labels.
 
 ### `opportunity_statuses` — `sort_order` drives the funnel
@@ -716,6 +716,7 @@ Every catalog except the two marked is seeded in `0001`, even where its entity a
 | in_conversation | In Conversation | F | 30 |
 | pitched | Pitched | F | 40 |
 | booked | Booked | F | 50 |
+| recorded | Recorded | F | 55 |
 | delivered | Delivered | **T** | 60 |
 | cancelled | Cancelled | **T** | 80 |
 | lost | Lost / Passed | **T** | 90 |
@@ -723,12 +724,19 @@ Every catalog except the two marked is seeded in `0001`, even where its entity a
 The gap at 70 is a retired `nurture` status (`0004`): keeping a relationship warm is a property of
 the contact and of follow-ups, not a stage of a gig.
 
+`recorded` (`0018`) is a podcast that has been recorded but not published. It is non-terminal, so the
+gig stays open whatever its payment status.
+
 The four **funnel ratio stages** are `outreach_sent → in_conversation → pitched → booked`, counted
 **reached-or-beyond** over `status_events.occurred_at`, so a gig that jumped straight to Pitched
-still counts toward Outreach Sent. Two traps:
+still counts toward Outreach Sent. The Dashboard's funnel card adds `recorded` and `delivered` rows,
+counted the same way. Three traps:
 
 - **`cancelled` still counts as a booking** (it was booked, then fell through); the funnel shows it
   as the leak between Booked and Delivered.
+- **A close outcome's `sort_order` is not progress.** `cancelled` and `lost` sort after `delivered`,
+  but a cancelled gig counts as Booked and a lost one only up to the furthest stage it reached. The
+  rule lives in `core/funnel.REACHED_STAGES_SQL`, shared by the funnel and the board's *Reached* filter.
 - **`is_terminal` is consumed** — it gates the `closed_at` predicate in §4.
 
 ### `outreach_kinds.counts_toward_target`
@@ -872,3 +880,4 @@ function on every deploy) in version order, forward-only. The runner's rules:
 | `0015_opportunity_responses.sql` | `opportunity_responses` and the `opportunity_response_types` catalog |
 | `0016_image_trusted_senders.sql` | `image_trusted_senders` |
 | `0017_material_description.sql` | `materials.description`, and detaching materials from removed talks |
+| `0018_recorded_status.sql` | the `recorded` status, between Booked and Delivered (catalog row only) |
