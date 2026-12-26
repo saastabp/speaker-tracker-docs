@@ -117,13 +117,22 @@ every edit is a full replace that rejects removed talks.
 
 ## Email
 
-**WorkMail + SES + IMAP, not a mail API** *(2026-07)*. The user's mailbox is WorkMail, read in an
-ordinary mail client. The app sends with SES `SendRawEmail` (full header control, IAM-authorized)
-and appends a copy to the Sent folder over IMAP, rather than sending through authenticated SMTP.
+**SES + IMAP, not a mail API** *(2026-07)*. The user reads the mailbox in an ordinary mail client. The
+app sends with SES `SendRawEmail` (full header control, IAM-authorized) and appends a copy to the Sent
+folder over IMAP, rather than sending through authenticated SMTP. The mailbox was WorkMail when this
+was decided; the next entry covers the move.
 
-**No cross-account access** *(2026-07)*. The mailbox is in another AWS account; sending uses a domain
-identity in the app's account (domain verification covers every address), and IMAP is
-username/password. A cross-account sending authorization was rejected as more moving parts.
+**The mailbox moved from WorkMail to Google Workspace; the app kept IMAP** *(2026-12)*. AWS ends WorkMail
+on 2027-03-31. *Why IMAP, not the Gmail API:* the poller uses only standard IMAP and finds the Sent
+folder by its flag, so the move changed a hostname and a credential. *Why an app password, not OAuth:*
+one mailbox does not justify building a consent flow and token storage. *Cost:* an app password works
+without a second factor, and Google revokes it when the account password changes. *Revisit* when a
+second user connects a mailbox; OAuth belongs to that work.
+
+**No cross-account access** *(2026-07)*. The mailbox is outside the app's AWS account; sending uses a
+domain identity in the app's account (domain verification covers every address), and IMAP is
+username/password. When the mailbox was in another AWS account, a cross-account sending authorization
+was rejected as more moving parts.
 
 **The app reads two consented surfaces, never the whole mailbox** *(2026-07)*: correspondence with
 tracked contacts (or continuing a known thread), and messages the user moves into an Import folder.

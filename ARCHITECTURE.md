@@ -331,9 +331,8 @@ mail client is a peer, not something the app reads through.
 
 ### 4.1 Topology
 
-The mailbox (Amazon WorkMail) lives in a **different AWS account** from the app. That costs nothing,
-for two independent reasons — no cross-account IAM, no role assumption, no sending-authorization
-policy:
+The mailbox is on **Google Workspace**, outside AWS. The app needs no Google API or OAuth client to use
+it, for two independent reasons:
 
 - **Sending** uses an SES **domain identity** for the business domain, verified with DKIM in the
   app's account in **us-east-1**. Domain verification covers every address on the domain, so the
@@ -341,8 +340,8 @@ policy:
   for us-east-1 while the functions run in us-west-2 — a client argument, not an architectural seam.
   The identity is **referenced, never created**, by CDK: it was verified outside CDK and other
   senders on the domain depend on it.
-- **IMAP is username/password**, not IAM, so reaching the mailbox is a credential concern, not an
-  account-boundary one.
+- **IMAP is username/password**: the address and a Google **app password**. Google revokes an app
+  password when the account password changes, which the poller reports as refused credentials (§4.4).
 
 The account ids, mailbox and identity names live in `infra/cdk/lib/config.ts`.
 
@@ -427,7 +426,9 @@ behind it.
 **Non-negotiables for a one-minute interval:**
 
 - A **per-folder cursor** (`imap_folder_cursors`), with `UIDVALIDITY` checked and the cursor reset if
-  it changed — stale UIDs either re-import everything or skip mail forever.
+  it changed — stale UIDs either re-import everything or skip mail forever. The check cannot detect a
+  move to a mail host that reports the same value; that needs a manual reset
+  ([OPERATIONS.md §4](OPERATIONS.md#4-common-tasks)).
 - **Idempotent ingest**: `UNIQUE(user_id, message_id)` makes a re-delivered or re-imported message a
   duplicate, not a second row, and raw MIME is written to S3 *before* the row, so a row never points
   at a missing object. Reserved concurrency 1 prevents pile-up; it is not what makes overlap safe.

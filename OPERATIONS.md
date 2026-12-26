@@ -114,9 +114,12 @@ poll), so this means the credentials themselves were refused, or refused in a wa
 recognise.
 
 1. In `/aws/lambda/<app>-<env>-imap-poll`, find `credentials rejected after refresh`.
-2. Check the mailbox user is enabled and the password in the IMAP secret is current. The secret does
-   **not** rotate; it changes only when someone changes it.
-3. To update the secret, see `OPERATIONS.local.md`. The next poll picks the new value up (the poller
+2. Check the app password still exists in the mailbox user's Google account. Google revokes it when the
+   account password changes or 2-Step Verification is turned off. If it is gone, create a new one.
+   The secret does **not** rotate; it changes only when someone changes it.
+3. Check IMAP is still on in the Google Admin console (Gmail > End User Access), with any mail client
+   allowed. Restricting it to OAuth clients locks the app out.
+4. To update the secret, see `OPERATIONS.local.md`. The next poll picks the new value up (the poller
    re-fetches the secret after a rejection).
 
 ### `imap-poll-stuck` — a message or folder keeps failing
@@ -167,6 +170,12 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
 
 ## 4. Common tasks
 
+- **Move the mailbox to another mail host.** Pause the poller's rule, change the host and the secret,
+  deploy, **delete the `INBOX` row from `imap_folder_cursors`**, then enable the rule. The poller
+  detects a changed mailbox only by its `UIDVALIDITY`, and two hosts can report the same value. If they
+  do, it resumes from the old host's position and silently skips new mail, with no alarm. Check the
+  `UIDVALIDITY` of every other polled folder that keeps its name. Delete the row while the poller is
+  paused, because each poll writes its position back.
 - **A migration failed.** The deploy fails and `schema_migrations` holds a `failed` row with the
   error and how many statements succeeded. Fix the SQL, check by hand that re-running the file is
   safe from where it stopped, delete that version's row, and redeploy. **Never edit a migration that
