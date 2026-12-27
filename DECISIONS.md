@@ -63,9 +63,15 @@ administrator-created user is already confirmed, so the trigger may never fire.
 *Guard:* the API refuses to start with dev auth outside sandbox. *Cost:* sandbox must hold only
 disposable data.
 
+**Sandbox has two built-in users and simulated mail** *(2026-12)*. *Why:* multi-user behaviour can be
+tried with no accounts, mailboxes or passwords, and an open sandbox could otherwise email anyone from
+the production address. Mail between the two goes through the real inbound code. *Guard:* permissions,
+not code: the sandbox API cannot send. *Cost:* signing in and connecting a real mailbox are not
+exercised there.
+
 **Exactly one environment polls the mailbox** *(2026-08)*. *Why:* two pollers race over the Import
 folder, and a dragged message lands in one database at random. Production polls; a test pins it.
-*Cost:* sandbox cannot exercise inbound mail without a mailbox of its own.
+*Cost:* sandbox cannot exercise the poller itself without a mailbox of its own.
 
 **Strict `sql_mode` per session** *(2026-10)*. *Why:* the shared instance is non-strict, so
 production silently truncated values the tests rejected (that is how one review bug hid). The

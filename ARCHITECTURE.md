@@ -109,8 +109,11 @@ authentication: its `Unauthorized` on a missing `sub` is a misconfiguration guar
 production, a route is missing its authorizer.
 
 **Sandbox is open, deliberately.** It deploys no Cognito, so every route falls back to
-`HttpNoneAuthorizer` and the function injects a development principal. That is acceptable only
-while sandbox holds disposable data. The guard against dev auth reaching production is at **import
+`HttpNoneAuthorizer` and the function injects one of two built-in users, chosen by the `X-Dev-User`
+header (the first when it is absent; an unknown value is a 400, never a fallback). The sidebar
+selector or `?user=2` sets it per browser tab, so multi-user behaviour can be tried without accounts.
+Production never reads the header. An open sandbox is acceptable only while it holds disposable data
+and cannot send mail (§4.7). The guard against dev auth reaching production is at **import
 time**:
 
 ```python
@@ -488,6 +491,23 @@ password in the synthesized template, the CDK staging bucket and CloudFormation.
 
 ---
 
+### 4.7 Simulated mail in sandbox
+
+`handlers/emails._deliver` owns the order of a send and calls a transport
+(`handlers/mail_transport.py`) for the steps that touch the outside world. Production's sends through
+SES and copies to Sent. Sandbox's (`MAIL_MODE=simulated`) sends nothing: a message to the other
+sandbox user is handed to `handlers/imap_poll.ingest_one`, the same function that files real inbound
+mail, so matching, threading and storage are exercised for real.
+
+- The two mailboxes use the reserved `.test` domain. Adding `+import` to the mailbox name delivers as
+  if the message had been dragged into the Import folder. Any other address is recorded as sent and
+  goes nowhere.
+- As with real mail, a message from someone who is not a contact and matches no thread is skipped.
+- **Permissions enforce it, not the code.** The sandbox API function may not send, and nothing in
+  sandbox may read the mailbox secret. Reminders are still really sent, so that path can be tried,
+  but IAM allows only the ops address as recipient. `infra/cdk/test/simulated-mail.test.ts` pins both.
+- `MAIL_MODE=simulated` outside sandbox fails the cold start, and the stack refuses it for production.
+
 ## 5. Background work
 
 | Trigger | Function | Purpose |
@@ -604,8 +624,8 @@ three stacks; production adds `Auth` and `Cert`.
 | `Frontend` | us-west-2 | Private SPA bucket (OAC), CloudFront with the S3 and `/api/*` origins and two CloudFront Functions, `/config.json`, the DNS alias (production) | both |
 
 **Sandbox** deploys no Cognito, certificate or DNS record: it serves from the default
-`*.cloudfront.net` domain with an open gateway (`ENV_TYPE=sandbox`, `AUTH_MODE=dev`) and its poll
-rule disabled.
+`*.cloudfront.net` domain with an open gateway (`ENV_TYPE=sandbox`, `AUTH_MODE=dev`), its poll rule
+disabled and its mail simulated (`MAIL_MODE=simulated`, §4.7).
 
 Deploy commands, ordering and post-deploy checks are in [OPERATIONS.md](OPERATIONS.md). **`Api` and
 `Frontend` deploy together** — §6.2 explains why.

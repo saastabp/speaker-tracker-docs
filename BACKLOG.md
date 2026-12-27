@@ -24,9 +24,6 @@ is promised. When an item ships, delete it here and describe it in the document 
 
 ## Hazards to fix
 
-- **Sandbox can email real people.** Polling is limited to one environment; sending is not. Sandbox
-  sends from the production address, so a reminder or an email sent from sandbox reaches a real
-  recipient. Options: an environment-gated sender, or an allow-list of recipients in sandbox.
 - **Harden the mailbox login.** The IMAP credential is a password with no second factor. IMAP itself
   cannot do MFA, so this means restricting or monitoring that login rather than changing the app.
 - **The poller fetches a capped batch in one `FETCH`.** A batch that cannot transfer within the

@@ -186,18 +186,24 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
   temporary password directly is the reliable route.
 - **Read a production value.** Production data is reached only through the shared instance's own
   access path (see `OPERATIONS.local.md`); nothing in this repository connects to it.
-- **Give the sandbox demo data.** `scripts/sandbox.sh reset` replaces everything the sandbox user
-  owns with a fixed sample set: fictional venues in every research state, contacts, gigs in every
-  pipeline stage and in History, outreach, follow-ups, appointments, email threads and materials,
-  all dated relative to the day it runs. `scripts/sandbox.sh all` deploys first, and
-  `reset --dry-run` loads the set and rolls it back, changing nothing. Set `AWS_PROFILE=<profile>`.
+- **Switch user in the sandbox.** Use the *Sandbox user* selector at the bottom of the sidebar, or open
+  `/?user=2`. Each browser tab keeps its own user, so two tabs can be two people. Mail between them is
+  delivered inside the app; add `+import` to the mailbox name to try the Import folder.
+- **Give the sandbox demo data.** `scripts/sandbox.sh reset` replaces everything both sandbox users
+  own with fixed sample sets. The second user's is small and unmistakably different, so one user's
+  data on the other's screen is easy to spot. The first user's has everything: fictional venues in
+  every research state, contacts, gigs in every pipeline stage and in History, outreach, follow-ups,
+  appointments, email threads and materials, all dated relative to the day it runs.
+  `scripts/sandbox.sh all` deploys first, and `reset --dry-run` loads the sets and rolls them back,
+  changing nothing. Set `AWS_PROFILE=<profile>`.
 
   The reset reads where the sandbox lives from the deployed sandbox function's own settings, and
-  stops unless they say sandbox; the database user can also reach production, so nothing else
-  stands in the way. It writes rows directly, so nothing is sent and nothing is scheduled. Seeded
-  follow-ups have email reminders off, and every sample address is an SES mailbox-simulator
-  address, which accepts mail and delivers none. The data lives in `backend/scripts/sample_data/`,
-  and `tests/test_sample_data.py` fails if a migration adds a table the reset does not clear.
+  stops unless they say sandbox with simulated mail; the database user can also reach production, so
+  nothing else stands in the way. It writes rows directly, so nothing is sent and nothing is
+  scheduled. Seeded follow-ups have email reminders off, and every sample address is an SES
+  mailbox-simulator address, which accepts mail and delivers none, apart from each user's contact
+  for the other. The data lives in `backend/scripts/sample_data/`, and `tests/test_sample_data.py`
+  fails if a migration adds a table the reset does not clear.
 
 ---
 
@@ -206,7 +212,7 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
 CDK cannot do everything. For a new environment, in order:
 
 1. Deploy `<app>-<env>-Messaging` **before** `<app>-<env>-Api` — Messaging creates the IMAP secret.
-2. Write the secret value (it is created empty).
+2. Write the secret value (it is created empty). Skip this where mail is simulated: nothing reads it.
 3. Deploy the rest; migrations run from `0001` on an empty schema.
 4. **Confirm the SNS email subscription** — until the link is clicked, every alarm is silent.
 5. Invite the user (§4). Until someone signs in, the poller logs `status=no_user` each minute; that is
@@ -218,13 +224,9 @@ CDK cannot do everything. For a new environment, in order:
 
 ## 6. Known hazards
 
-- **Sandbox can email real people.** Polling is limited to one environment, but sending is not:
-  sandbox sends from the same address, so a follow-up reminder or an email sent from sandbox reaches
-  a real recipient. Use disposable contacts in sandbox, and when testing by hand, block writes in the
-  browser rather than trusting yourself not to click Send. See [BACKLOG.md](BACKLOG.md). The demo
-  data (§4) uses mailbox-simulator addresses, so a send to one of its contacts goes nowhere; a
-  contact typed in by hand has no such protection. Either way, while the sandbox's mailbox secret
-  holds working credentials, every sandbox send is also copied into the real mailbox's Sent folder.
+- **Sandbox is open to anyone who has its address.** It has no login, so keep only disposable data in
+  it. It cannot email anyone except the ops address, which gets its reminders
+  ([ARCHITECTURE.md §4.7](ARCHITECTURE.md)).
 - **The database instance is shared** with other applications. Never change its parameter group or
   size from this project; the app sets what it needs per session.
 - **A CDK warning logged as ERROR** — CDK's own custom-resource handler (Node.js) emits a
