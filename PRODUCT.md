@@ -82,7 +82,7 @@ effort and conversion was the weakest part of the speaker's process before the a
 - **DMs are logged, not sent.** There is no practical send API for social DMs, so the flow is: pick a
   template, its merge fields fill from the contact, copy to the clipboard, paste into the DM, log the
   touch. **Email is the only channel the app sends.**
-- **Message templates** — shared starters (read-only) and each user's own (*New* or *Duplicate*), each with a channel (DM or email) and a purpose (cold pitch, power-partner introduction), and merge
+- **Message templates** — shared starters (read-only) and each user's own (*New* or *Duplicate*), each with a channel (DM or email) and a purpose (cold pitch, warm outreach, power-partner introduction), and merge
   fields such as `[Name]`.
 
 ### Email

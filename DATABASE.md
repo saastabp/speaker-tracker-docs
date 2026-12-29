@@ -4,7 +4,7 @@
 over TLS with IAM database authentication. Every table is `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 COLLATE=utf8mb4_0900_ai_ci` (one column-level exception, §5).
 
-**The schema is exactly what `backend/src/migrations/0001`–`0021` build.** This document describes
+**The schema is exactly what `backend/src/migrations/0001`–`0022` build.** This document describes
 it and explains why it is shaped that way; when the two disagree, the migrations win and this file
 is the bug. Migrations are applied by `migrations/runner.py` (§6).
 
@@ -535,14 +535,14 @@ Indexes: `(user_id, occurred_at)`, `(contact_id, occurred_at)`,
 #### `message_templates`
 *`0005` · shared or owned, soft-deleted.* `user_id NULL` is a shared template, which every user sees
 and none can edit or delete: only a migration changes one. **Duplicate** writes a personal copy with
-`user_id` set, and that copy belongs to its user. The shared ones are three neutral starters, named
-`Starter: …`, from `0021`. That migration also gave everyone who existed at the time their own copy of
+`user_id` set, and that copy belongs to its user. The shared ones are five neutral starters, named
+`Starter: …`: three from `0021` and two warm ones from `0022`. `0021` also gave everyone who existed at the time their own copy of
 the three it retired; a user who joins later starts with none of their own. `body` holds merge fields (`[Name]`, …)
 resolved client-side for the copy-to-clipboard DM flow. Shared rows are visible to every user, which
 is why this table is not in `_OWNED_TABLES`.
 
 Two orthogonal axes, deliberately separate columns (§5): `message_template_kind_id` is the
-template's **purpose** (`cold_pitch`, `power_partner_intro`), and `channel_id → outreach_channels`
+template's **purpose** (`cold_pitch`, `warm_outreach`, `power_partner_intro`), and `channel_id → outreach_channels`
 is **how it is sent** (`dm` / `email`). Indexes on `user_id`, the kind and the channel.
 
 #### `signatures`
@@ -758,7 +758,7 @@ or replacing a file never changes mail already sent.
 | `payment_statuses` | unbilled, invoiced, partial, paid, n_a | `is_settled` |
 | `outreach_kinds` | initial, follow_up, correspondence | `counts_toward_target` |
 | `outreach_channels` | email, dm, call, in_person, text | — |
-| `message_template_kinds` | cold_pitch, power_partner_intro *(seeded in `0005`)* | — |
+| `message_template_kinds` | cold_pitch, power_partner_intro *(seeded in `0005`)*, warm_outreach *(added in `0022`)* | — |
 | `target_types` | venues_researched, outreaches, pitches, bookings | — |
 
 Every catalog and value is seeded in `0001` except those marked, even where its entity arrives later.
@@ -942,3 +942,4 @@ function on every deploy) in version order, forward-only. The runner's rules:
 | `0019_mailboxes.sql` | `mailboxes` |
 | `0020_mailbox_poll_queue.sql` | `mailboxes.poll_queued_until` and `behind_since` |
 | `0021_shared_templates.sql` | neutral shared templates; each existing user gets a copy of the old ones (rows only) |
+| `0022_warm_templates.sql` | the `warm_outreach` template purpose and two shared starters for it (rows only) |
