@@ -79,8 +79,12 @@ All of these are read-only.
     --filter-pattern '"Opened RDS connection"'
   ```
 
-- **Poller** (production only) — `Poll end … status=ok` every minute, no `poll_stuck`, no ERROR.
-- **Alarms** — all three `OK`:
+- **Mail polling** — in the `mail-dispatch` log, `Dispatch end … status=ok` every minute. Its `counts` say
+  how many mailboxes were queued, are being refused or are behind; all 0 is normal when none is connected.
+  In the `imap-poll` log, `Poll end … status=ok` about once a minute per connected mailbox, no
+  `poll_stuck`, no ERROR.
+- **Alarms** — all `OK`: nine in sandbox, eleven in production. `mail-dispatch-stopped` may fire just after
+  its first deploy, before it has any history; ignore it if it clears.
 
   ```bash
   aws cloudwatch describe-alarms --profile <profile> --region us-west-2 \
@@ -103,36 +107,56 @@ aws cloudwatch set-alarm-state --profile <profile> --region us-west-2 \
 
 ## 3. Alarms
 
-All three alarms email the `<app>-<env>-ops-alerts` topic. The email arrives once, when the alarm
+Every alarm emails the `<app>-<env>-ops-alerts` topic. The email arrives once, when the alarm
 fires; there is no "resolved" email. **Do not click the unsubscribe link** in an alert: it is one
-click, with no confirmation, and mutes all three alarms for that environment.
+click, with no confirmation, and mutes every alarm for that environment.
 
-### `imap-poll-failures` — the mailbox refused the credentials
+**No mail is lost while any mail alarm is on.** It stays in the users' mailboxes and is picked up once
+polling works again. One user's refused password raises no alarm, because only they can fix it: they are
+told in the app and by email (§4, *A user's mailbox needs reconnecting*).
 
-Inbound mail is **not** being processed. Transient rejections never reach this alarm (they skip one
-poll), so this means the credentials themselves were refused, or refused in a way the code does not
-recognise.
+| Alarm | In short | How urgent |
+|---|---|---|
+| `mailboxes-refused` | Several mailboxes refused at once | **Minutes:** each stops being polled after 10 refusals in a row |
+| `mail-dispatch-stopped` | No mailbox is being checked | Soon: everyone's new mail waits |
+| `mail-dispatch-failures` | Some or all mailboxes are not checked | Soon |
+| `imap-poll-failures` | A polling run failed on our side | Soon |
+| `lambda-throttles`, `lambda-concurrency` | The account is running out of Lambda runs | Soon: users may see errors |
+| `imap-poll-stuck` | A message, folder or mail server keeps failing | Today |
+| `mail-poll-waiting` | New mail shows up late | Today |
+| `mail-dispatch-slow` | The dispatcher is close to its time limit | Today |
+| `mailboxes-behind` | One mailbox is not catching up | Today |
+| `followup-failures` | A reminder email gave up | Before the next morning's reminders |
 
-1. In `/aws/lambda/<app>-<env>-imap-poll`, find `credentials rejected after refresh`.
-2. Check the app password still exists in the mailbox user's Google account. Google revokes it when the
-   account password changes or 2-Step Verification is turned off. If it is gone, create a new one.
-   The secret does **not** rotate; it changes only when someone changes it.
-3. Check IMAP is still on in the Google Admin console (Gmail > End User Access), with any mail client
-   allowed. Restricting it to OAuth clients locks the app out.
-4. To update the secret, see `OPERATIONS.local.md`. The next poll picks the new value up (the poller
-   re-fetches the secret after a rejection).
+The logs are `/aws/lambda/<app>-<env>-imap-poll` and `/aws/lambda/<app>-<env>-mail-dispatch`. Lines name
+user and mailbox ids, never addresses.
 
-### `imap-poll-stuck` — a message or folder keeps failing
+### `imap-poll-failures` — a polling run failed on our side
 
-The poller stops at a message it cannot ingest, so that message is not skipped — which means **no
-later mail in that folder is processed** until it is fixed. The alarm fires after about 15 minutes of
-steady failure.
+At least one mailbox was not checked. This is **not** a refused password.
 
-1. In the poller log, search for `poll_stuck`. Each line names the folder and UID (`"message"`) or
-   the folder (`"folder"`), with the stack trace.
-2. **Fix the cause** and do nothing else: the next poll retries the message and carries on.
-3. **To give up on one message deliberately** (it can never be ingested), move the folder's cursor to
-   its UID, so the next poll starts above it:
+1. In the `imap-poll` log, find `status=error` and its stack trace. A run with no `Poll end` or
+   `Poll failed` line hit its 120-second limit.
+2. Likely causes are the database, or the KMS key that decrypts mailbox credentials (disabled, or its
+   policy no longer names the poller's role).
+3. Fix the cause and do nothing else. Every mailbox is tried again each minute.
+
+### `imap-poll-stuck` — a message, folder or mail server keeps failing
+
+It fires after about 15 minutes of steady failure. Search the `imap-poll` log for `poll_stuck`; its value
+says which kind:
+
+- **`"mailbox"`** — the mail server cannot be reached. If several users are affected, check the provider's
+  status page. It clears by itself when the server is back.
+- **`"message"`** or **`"folder"`** — the poller stops at a message it cannot ingest, so that message is
+  not skipped, which means **no later mail in that folder is processed** until it is fixed. The line
+  names the folder, and the UID for a message, with the stack trace.
+
+For a message or folder:
+
+1. **Fix the cause** and do nothing else: the next poll retries the message and carries on.
+2. **To give up on one message deliberately** (it can never be ingested), move the folder's cursor to
+   its UID, so the next poll starts above it. Take the user id from the same run's `Poll start` line:
 
    ```sql
    UPDATE imap_folder_cursors SET last_seen_uid = <uid>
@@ -141,6 +165,84 @@ steady failure.
 
    The skipped message stays in the mailbox; it just never enters the app. If it was in
    `Speaker Tracker/Import`, move it out by hand.
+
+### `mailboxes-refused` — several mailboxes refused at once
+
+Two or more mailboxes have each had their sign-in refused three times or more in a row, so the cause is
+probably not their owners. **After 10 refusals in a row, about ten minutes, each one stops being polled
+and its owner is asked to reconnect.**
+
+1. In the `imap-poll` log, search for `Sign-in refused`. It names the user and how many in a row.
+2. If the mailboxes are at one provider, check its status page and whether it blocks sign-ins from AWS.
+3. For mailboxes in one Google Workspace, check that IMAP is still on in the Admin console (Gmail > End User
+   Access) with any mail client allowed. Restricting it to OAuth clients locks the app out.
+4. If a release just went out, suspect it.
+5. To stop more mailboxes being given up on while you look, pause polling (§4).
+
+A mailbox that has already stopped needs its owner to reconnect it, even after the cause is fixed.
+
+### `mail-dispatch-stopped` — nothing is being polled
+
+The dispatcher has not started for about 15 minutes. It should start every minute.
+
+1. Check that the rule is enabled: `aws events describe-rule --name <app>-<env>-mail-dispatch`. Pausing
+   polling on purpose sets this alarm off too.
+2. Check whether Lambda is refusing to start it (`lambda-throttles` in production).
+3. Just after its first deploy, ignore it if it clears.
+
+### `mail-dispatch-failures` — the dispatcher keeps failing
+
+Search the `mail-dispatch` log for `Dispatch step failed`. It names the step and carries the stack trace.
+The other steps still run:
+
+| Step | While it fails |
+|---|---|
+| `queued` | Some or all mailboxes are not checked |
+| `refused`, `behind` | The `mailboxes-refused` or `mailboxes-behind` alarm cannot fire |
+| `notified` | Owners are not told to reconnect. `Reconnect notice failed` gives SES's error code. It is tried again each minute |
+
+`Dispatch failed` with no failed step before it usually means the database could not be reached. A run
+with neither `Dispatch end` nor `Dispatch failed` hit its 55-second limit.
+
+### `mail-dispatch-slow` — the dispatcher is close to its limit
+
+It has taken over 45 seconds three times running, and is stopped at 55. Past that, some mailboxes are not
+queued. In the `mail-dispatch` log, compare the `duration_ms` of the `SQS send` lines with the whole run's.
+Either SQS or the database is slow, or there are more mailboxes than one run can queue in a minute.
+
+### `mail-poll-waiting` — new mail shows up late
+
+Mailboxes are waiting about 3 minutes to be polled. After 5 minutes a waiting message expires and the
+mailbox is queued again.
+
+1. If `imap-poll-failures` is on too, start there.
+2. Compare `duration_ms` in the `Poll end` lines with normal. If runs are slow, a mail provider is slow or a
+   few mailboxes have large backlogs.
+3. If runs are normal, there are simply more mailboxes than five runs can handle. Raise
+   `MAX_POLLS_AT_ONCE` in `infra/cdk/lib/mail-polling.ts`, **after** checking that the database can take the
+   extra connections.
+
+### `mailboxes-behind` — one mailbox is not catching up
+
+A mailbox has had mail left over after every poll for 30 minutes or more.
+
+1. If `imap-poll-stuck` is on too, start there.
+2. In the `mail-dispatch` log, search for `not catching up`. It names the mailbox and user ids and for how
+   long.
+3. Follow that user in the `imap-poll` log. If `remaining` keeps falling, a large backlog is draining and
+   will finish by itself. If it does not fall, mail arrives faster than one run can read it. Raising
+   `MAX_POLLS_AT_ONCE` does not help, because a mailbox gets one run at a time.
+
+### `lambda-concurrency` and `lambda-throttles` — the account's Lambda limit
+
+Production only, but they cover **every** app in the account and region, sandbox included.
+
+- **`lambda-concurrency`** — over 70% of the account's simultaneous runs are in use. Find the function under
+  *ConcurrentExecutions* by function name in CloudWatch. If it is real growth, ask AWS for a higher limit in
+  Service Quotas now, because it can take time, then update `accountConcurrency` in `config.ts`.
+- **`lambda-throttles`** — AWS refused to start a run. Find the function under *Throttles*. If
+  `lambda-concurrency` is on too, the account's limit is used up. If not, the function reached its own
+  reserved limit, such as the API's 5 in production, which means a user saw an error.
 
 ### `followup-failures` — a reminder email gave up
 
@@ -170,12 +272,33 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
 
 ## 4. Common tasks
 
-- **Move the mailbox to another mail host.** Pause the poller's rule, change the host and the secret,
-  deploy, **delete the `INBOX` row from `imap_folder_cursors`**, then enable the rule. The poller
-  detects a changed mailbox only by its `UIDVALIDITY`, and two hosts can report the same value. If they
-  do, it resumes from the old host's position and silently skips new mail, with no alarm. Check the
-  `UIDVALIDITY` of every other polled folder that keeps its name. Delete the row while the poller is
-  paused, because each poll writes its position back.
+- **Connect a mailbox.** Each user does this in the app, under Settings, with the mailbox's address and a
+  Google app password, which needs 2-Step Verification on the Google account. In a Google Workspace, an
+  administrator must first allow IMAP with any mail client (Admin console, Gmail > End User Access). Nobody
+  else can do it for them, and nobody should be sent an app password. Mail that arrived before the first
+  connection is not imported. Until they connect, they cannot send.
+- **A user's mailbox needs reconnecting.** Its owner creates a new app password and connects again under
+  Settings. Google revokes an app password when the account password changes or 2-Step Verification is
+  turned off. Mail that arrived meanwhile is then picked up. If it keeps being refused, check that IMAP is
+  still allowed.
+- **Pause mail polling** for everyone in an environment. `mail-dispatch-stopped` fires after about 15
+  minutes, which is expected. Runs already started or queued finish within a few minutes. Sending still
+  works. A deploy does not turn the rule back on unless the rule itself changed, so do it by hand:
+
+  ```bash
+  aws events disable-rule --profile <profile> --region us-west-2 --name <app>-<env>-mail-dispatch
+  aws events enable-rule  --profile <profile> --region us-west-2 --name <app>-<env>-mail-dispatch
+  ```
+
+- **A user keeps their address but moves to another mail host.** The app keeps folder positions when the
+  same address reconnects, and detects a changed mailbox only by its `UIDVALIDITY`, which two hosts can
+  report alike. If they do, it resumes from the old host's position and silently skips new mail, with no
+  alarm. So have the user disconnect in Settings, **delete that user's rows from `imap_folder_cursors`**,
+  and only then have them connect to the new host. Any mail still being copied to the new host after that
+  looks new, so wait until the copy has finished.
+- **Before retiring the KMS key or replacing a function's role,** remember that the key's policy names the
+  API's and the poller's roles by internal id. A replaced role needs the key redeployed with it, and
+  without the key every user has to reconnect.
 - **A migration failed.** The deploy fails and `schema_migrations` holds a `failed` row with the
   error and how many statements succeeded. Fix the SQL, check by hand that re-running the file is
   safe from where it stopped, delete that version's row, and redeploy. **Never edit a migration that
@@ -183,7 +306,7 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
 - **Invite a user.** Cognito is invite-only. Create the user with the console or
   `admin-create-user`; the app's `users` row is created on their first signed-in request. A user who
   has never set a password cannot use *Forgot password* (Cognito sends nothing), so setting a
-  temporary password directly is the reliable route.
+  temporary password directly is the reliable route. They then connect their own mailbox (above).
 - **Read a production value.** Production data is reached only through the shared instance's own
   access path (see `OPERATIONS.local.md`); nothing in this repository connects to it.
 - **Switch user in the sandbox.** Use the *Sandbox user* selector at the bottom of the sidebar, or open
@@ -211,22 +334,23 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
 
 CDK cannot do everything. For a new environment, in order:
 
-1. Deploy `<app>-<env>-Messaging` **before** `<app>-<env>-Api` — Messaging creates the IMAP secret.
-2. Write the secret value (it is created empty). Skip this where mail is simulated: nothing reads it.
-3. Deploy the rest; migrations run from `0001` on an empty schema.
-4. **Confirm the SNS email subscription** — until the link is clicked, every alarm is silent.
-5. Invite the user (§4). Until someone signs in, the poller logs `status=no_user` each minute; that is
-   expected.
-6. Decide which **one** environment polls the mailbox (`pollEnabled` in `config.ts`). Two pollers race
-   over the Import folder.
+1. Deploy every stack; migrations run from `0001` on an empty schema. The Messaging stack's secret stays
+   empty, because nothing reads it.
+2. **Confirm the SNS email subscription** — until the link is clicked, every alarm is silent.
+3. Invite the users (§4). Each connects their own mailbox. Until someone does, the dispatcher logs
+   `Dispatch end` with every count at 0; that is expected.
 
 ---
 
 ## 6. Known hazards
 
 - **Sandbox is open to anyone who has its address.** It has no login, so keep only disposable data in
-  it. It cannot email anyone except the ops address, which gets its reminders
-  ([ARCHITECTURE.md §4.7](ARCHITECTURE.md)).
+  it. Its reminders can reach only the ops address, and a mailbox connected there can email only the
+  addresses in `sandboxRecipients` in `config.ts` ([ARCHITECTURE.md §4.7](ARCHITECTURE.md)). Anyone who
+  finds sandbox can read the mail it has taken in, so connect only a test mailbox and disconnect it
+  afterwards.
+- **Never connect one mailbox in both sandbox and production.** Both poll it and race over its Import
+  folder, so a dragged message lands in one of them at random. Nothing prevents it.
 - **The database instance is shared** with other applications. Never change its parameter group or
   size from this project; the app sets what it needs per session.
 - **A CDK warning logged as ERROR** — CDK's own custom-resource handler (Node.js) emits a

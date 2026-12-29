@@ -11,7 +11,8 @@ live in `infra/cdk/lib/config.ts`.
 | [`email-round-trip.drawio`](email-round-trip.drawio) | [PNG](email-round-trip.png) · [SVG](email-round-trip.svg) | One send, its reply, and the reply's import, as a numbered sequence |
 
 The prose behind both is in [ARCHITECTURE.md](../ARCHITECTURE.md) — §4 for email, §5 for background
-work, §6 for infrastructure. Where a diagram and the code disagree, the code is right.
+work, §6 for infrastructure. Where a diagram and the code disagree, the code is right. The Messaging
+stack's secret is left out, because nothing reads it any more.
 
 Icons are the AWS Architecture Icons in draw.io's built-in `mxgraph.aws4` library. Open a source in
 [app.diagrams.net](https://app.diagrams.net), draw.io Desktop, or the VS Code *Draw.io Integration*
@@ -29,8 +30,8 @@ extension.
 
 The diagrams show production. Sandbox deploys only the Messaging, Api and Frontend stacks, so it has
 **no Cognito, certificate or DNS records**: it is served on its CloudFront domain, and its API
-routes run without the JWT authorizer (`authMode: 'dev'`). Its **poller is deployed but not
-scheduled** — exactly one environment may poll the mailbox. Everything else is the same shape.
+routes run without the JWT authorizer (`authMode: 'dev'`). Its **mail is simulated** unless a mailbox is
+connected there, and it has no account-wide Lambda alarms. Everything else is the same shape.
 
 ## Keeping them current
 

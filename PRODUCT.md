@@ -13,8 +13,8 @@ way, [DECISIONS.md](DECISIONS.md); for what is not built yet, [BACKLOG.md](BACKL
 ## 1. Purpose
 
 A behind-sign-in pipeline CRM for **getting a speaker booked on stages and podcasts** — workshops,
-keynotes, retreats, women's networks, expos, podcast guest spots. One user (the speaker), with a
-developer who administers it. The workflow it supports:
+keynotes, retreats, women's networks, expos, podcast guest spots. Each user is a speaker with
+their own data, invited by the developer who administers it. The workflow it supports:
 
 > build a target list of venues → find a contact at each → warm introduction or templated outreach
 > → follow up on a cadence → book → deliver → review the funnel.
@@ -82,15 +82,18 @@ effort and conversion was the weakest part of the speaker's process before the a
 - **DMs are logged, not sent.** There is no practical send API for social DMs, so the flow is: pick a
   template, its merge fields fill from the contact, copy to the clipboard, paste into the DM, log the
   touch. **Email is the only channel the app sends.**
-- **Message templates** — shared templates (editable in place) and personal copies (*Duplicate*),
-  each with a channel (DM or email) and a purpose (cold pitch, power-partner introduction), and merge
+- **Message templates** — shared starters (read-only) and each user's own (*New* or *Duplicate*), each with a channel (DM or email) and a purpose (cold pitch, power-partner introduction), and merge
   fields such as `[Name]`.
 
 ### Email
 
-The app sends and receives through the speaker's own business mailbox, which they also use from an
-ordinary mail client; both see the same mail.
+The app sends and receives through the speaker's own mailbox, which they also use from an ordinary mail
+client; both see the same mail.
 
+- **Connecting a mailbox** — in Settings, with its address and an app password. Google is the one provider
+  supported so far. Until then the app cannot send, and the composer offers *Connect a mailbox* in place of
+  *Send*. Older mail is not imported. If the provider stops accepting the password, the app says so and
+  emails the owner once; reconnecting picks up what arrived meanwhile.
 - **Composer** — rich text, attachments (a new file, or a copy of a library material), the default
   signature added to new drafts, To/Cc up to 50 recipients. A send is logged as an outreach touch
   with its inferred kind, and the sent message appears in the mailbox's Sent folder.

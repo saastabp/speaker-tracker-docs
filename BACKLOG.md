@@ -24,30 +24,32 @@ is promised. When an item ships, delete it here and describe it in the document 
 
 ## Hazards to fix
 
-- **Harden the mailbox login.** The IMAP credential is a password with no second factor. IMAP itself
-  cannot do MFA, so this means restricting or monitoring that login rather than changing the app.
-- **The poller fetches a capped batch in one `FETCH`.** A batch that cannot transfer within the
-  function's 120 s timeout would fail, never advance the cursor, and retry the same batch forever (the
-  stuck alarm would now fire). Never hit; if it is, lower `MAX_UIDS_PER_POLL` or fetch in
-  sub-batches — and do not point a `UIDVALIDITY` reset at a large INBOX casually.
+- **App passwords have no second factor.** Signing in with the provider (OAuth) replaces them and is the
+  planned next step.
+- **One mailbox can be connected in both sandbox and production,** where the two would race over its Import
+  folder. Each environment sees only its own database, so today only the runbook warns of it.
+- **How many messages a polling run handles a second has not been measured.** Load-test it before growing
+  beyond a few users.
+- **An email with about 25 MB of attachments** has to be sent within the API's 15 seconds, which has not
+  been measured. One that runs out of time is left as unconfirmed.
 
 ## Deferred deliberately
 
 Each has a reason in [DECISIONS.md](DECISIONS.md); revisit when the reason stops holding.
 
-- **More than one user.** Planned for a future, multi-tenant revision — its own project, with its
-  own requirements, and the point at which the cost-driven platform choices (shared instance,
-  functions outside a VPC, single-AZ) are revisited. Known work: the sending
-  address, the poller and reminders all assume one user's mailbox; shared templates are editable by
-  anyone; sign-out does not end the Cognito session and the query cache is not cleared; S3 tenancy is
-  enforced only by the application; one-off integrity checks across tenants.
+- **Many users.** The app supports a few invited ones, each with their own data and mailbox. Opening it
+  more widely is its own project, with its own requirements, and the point at which the cost-driven
+  platform choices (shared instance, functions outside a VPC, single-AZ) are revisited. Known work: S3
+  tenancy is enforced only by the application; one-off integrity checks across tenants; administrator
+  and support access.
+- **Mail providers other than Google.** The table and the code allow for them; none is set up or tested.
 - **More than one email address per contact** (`contact_email_addresses`). Today a second address
   arrives as an unknown sender.
 - **Windowed money and funnel figures.** Key money off the event date over a quarter, and surface
   booked gigs with no event date rather than dropping them.
 - **A money target** — a new target type, once activity targets stop being the point.
-- **SES configuration sets** for bounce and complaint tracking, once outreach volume is real.
-- **A custom MAIL FROM subdomain** for tighter DMARC alignment (DMARC is `p=none`, so not a blocker).
+- **SES configuration sets** for bounce and complaint tracking, and **a custom MAIL FROM subdomain** for
+  tighter DMARC alignment. Both matter less now that SES carries only the app's own email.
 - **Seeding a gig's angle from the venue's *how to approach*,** and a research panel in the composer.
 
 ## Unverified
@@ -72,6 +74,6 @@ Built and covered by tests, but never observed end to end:
 - **Large files** — over the 500-line review trigger ([CODING-GUIDELINES.md §3](CODING-GUIDELINES.md#3-functions-and-modules)):
   `infra/cdk/lib/api-stack.ts`, `repositories/opportunities.py`, `pages/Dashboard.tsx`,
   `pages/Pipeline.tsx`, `core/email_headers.py`, `repositories/dashboard.py`,
-  `handlers/imap_poll.py`, `pages/OpportunityDetail.tsx`. Split when next substantially changed.
+  `pages/OpportunityDetail.tsx`. Split when next substantially changed.
 - **CDK's `url.parse()` deprecation warning** comes from `aws-cdk-lib`'s custom-resource handler;
   check whether it is gone at the next `aws-cdk-lib` upgrade.

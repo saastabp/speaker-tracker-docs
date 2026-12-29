@@ -95,8 +95,7 @@ Three layers plus an edge layer; **dependencies point inward**.
   A large file usually means too many responsibilities; split by route group, aggregate or concept.
   Current source files over 500 lines: `infra/cdk/lib/api-stack.ts`, `repositories/opportunities.py`,
   `pages/Dashboard.tsx`, `pages/Pipeline.tsx`, `core/email_headers.py`, `repositories/dashboard.py`,
-  `handlers/imap_poll.py`, `pages/OpportunityDetail.tsx` — candidates when next touched, not
-  emergencies.
+  `pages/OpportunityDetail.tsx` — candidates when next touched, not emergencies.
 - **NumPy-style docstrings** on every public function, method and class: a one-line summary, then
   `Parameters`, `Returns` (or `Yields`), `Raises`, and `Examples` for non-obvious usage, with
   `name : type` headers. Private functions (leading underscore) need only the summary line.
@@ -220,7 +219,10 @@ one must change the other in the same commit.
 | SES region | `common/mail.SES_REGION` | `infra/cdk/lib/config.ts` `SES_REGION` and the identity ARN |
 | Inline image types — send vs display, **deliberately different** | `common/mail.py` (what is embedded) | `emailHtml.ts` `SAFE_INLINE_IMAGE` (what is shown: any image type except SVG) |
 | Development principal | `common/auth.py` | `auth/DevSession.tsx` |
-| Stuck-poll log key `poll_stuck` | `handlers/imap_poll.py` | `infra/cdk/lib/api-stack.ts` `ImapPollStuckFilter` |
+| Stuck-poll log key `poll_stuck` | `handlers/imap_poll.py` | `infra/cdk/lib/mail-polling.ts` `ImapPollStuckFilter` |
+| Dispatcher log keys `mailboxes_refused`, `mailboxes_behind` | `handlers/poll_dispatch.py` | `infra/cdk/lib/mail-polling.ts` `MailboxesRefusedFilter`, `MailboxesBehindFilter` |
+| How long a polling message lives | `handlers/poll_queue.MESSAGE_LIFETIME_SECONDS` | `infra/cdk/lib/mail-polling.ts` `MESSAGE_LIFETIME` |
+| A claim on a mailbox outlasts the function's timeout | `handlers/imap_poll.LEASE_SECONDS` | `infra/cdk/lib/mail-polling.ts` `ImapPollFunction` |
 | Request and response shapes | `models/*.py` | `api/*.ts` interfaces |
 
 Not mirrored, on purpose: period maths (week starts, quarter edges) lives only in `core/periods.py`,
@@ -240,7 +242,8 @@ and the frontend uses the bounds the server sends.
 - **Frontend: Playwright** for behaviour that only a real browser shows, in `frontend/e2e/` as
   `<feature>.e2e.ts` (the suffix keeps them out of vitest). `npm run test:e2e` builds the sandbox
   bundle fresh and serves it with `vite preview`; the sandbox's dev sign-in needs no Cognito, and
-  tests stub `/api/**`, so nothing reaches AWS. **Local only** — CI does not run them yet.
+  tests stub `/api/**`, so nothing reaches AWS. A production bundle is served too, for behaviour the
+  sandbox lacks: `e2e/production.ts` signs a test in to it. **Local only** — CI does not run them yet.
   `@playwright/test` is pinned to an exact version, because each version drives one browser build.
 - **Infra: jest** over the synthesized stacks. Assert a resource's **value** — its wiring, pattern,
   threshold — not merely that it exists; several real outages synthesized cleanly and deployed green.

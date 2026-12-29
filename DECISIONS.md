@@ -30,12 +30,12 @@ TLS (hostname verified), and a 2–6 s cold-start handshake.
 **Share an existing RDS instance, new schema** *(2026-07)*. *Why:* a new schema on a running instance
 costs nothing, and the connection and migration code already existed. *Follows:* the parameter group
 belongs to another project — hence the per-session strict `sql_mode` below — and connections are
-bounded by reserved concurrency.
+bounded: the API by reserved concurrency, mail polling by its queue.
 
 **Same-origin CloudFront** *(2026-07)*. The SPA and `/api/*` share one distribution, with a CloudFront
 Function stripping `/api`. *Why:* no CORS and no environment-specific API URL in the build.
 
-**CDK in TypeScript, explicit routes** *(2026-07)*. Every route is declared (84 today) rather than
+**CDK in TypeScript, explicit routes** *(2026-07)*. Every route is declared (87 today) rather than
 `ANY /{proxy+}`. *Why:* `/health` can stay unauthenticated while everything else carries the
 authorizer, and the gateway rejects unknown paths itself.
 
@@ -47,13 +47,18 @@ CloudFormation refuse instead.
 **The poller, the scheduler and the reminder functions live in the Api stack** *(2026-07)*, not in
 Messaging as first planned. *Why:* they need the content bucket and the shared database, which Api
 already has; putting them in Messaging would have needed exactly the cross-stack references that
-broke the CloudFront origin. Messaging holds only the IMAP secret and imports and exports nothing.
+broke the CloudFront origin. Messaging holds only the unused secret of an earlier shared mailbox, and
+imports and exports nothing.
 
 **Cognito: invite-only, Managed Login, ID token, 90-day sessions** *(2026-07)*. No self sign-up, user
 pool retained on teardown; Managed Login rather than the classic Hosted UI (in maintenance, no real
 branding); the SPA sends the ID token because it carries the `aud` the JWT authorizer validates; a
-90-day refresh token with silent renewal and no splash screen. *Why the long session:* one user on a
-fixed desktop signs in about quarterly. *Revisit* for more users or mobile.
+90-day refresh token with silent renewal and no splash screen. *Why the long session:* someone on their
+own computer signs in about quarterly. *Revisit* for mobile or a wider release.
+
+**Signing out also ends the Cognito session, in every tab** *(2026-12)*. *Why:* signing out used to forget
+only the app's own tokens, so on a shared computer the next person to press *Sign In* got the last
+person's account with no password. *Cost:* after signing out, everyone enters their password again.
 
 **The API creates the `users` row** *(2026-07)*, lazily on the first authenticated request. *Why:* a
 Cognito post-confirmation trigger has a 5 s limit against a 2–6 s cold handshake, and an
@@ -65,13 +70,15 @@ disposable data.
 
 **Sandbox has two built-in users and simulated mail** *(2026-12)*. *Why:* multi-user behaviour can be
 tried with no accounts, mailboxes or passwords, and an open sandbox could otherwise email anyone from
-the production address. Mail between the two goes through the real inbound code. *Guard:* permissions,
-not code: the sandbox API cannot send. *Cost:* signing in and connecting a real mailbox are not
-exercised there.
+the production address. Mail between the two goes through the real inbound code. A sandbox user can
+connect a real mailbox to try that path, and it can then email only a short list of addresses. *Guard:*
+the API has no permission to send through SES; the list is enforced in code, because IAM has no say over
+another company's mail server. *Cost:* signing in is not exercised there.
 
-**Exactly one environment polls the mailbox** *(2026-08)*. *Why:* two pollers race over the Import
-folder, and a dragged message lands in one database at random. Production polls; a test pins it.
-*Cost:* sandbox cannot exercise the poller itself without a mailbox of its own.
+**Both environments poll, each only the mailboxes connected there** *(2026-12)*. This replaces *exactly one
+environment polls*, from when the deployment had one mailbox. *Why:* sandbox can now exercise the real
+poller. *Cost:* nothing stops one mailbox being connected in both, where the two would race over its
+Import folder ([OPERATIONS.md §6](OPERATIONS.md#6-known-hazards)).
 
 **Strict `sql_mode` per session** *(2026-10)*. *Why:* the shared instance is non-strict, so
 production silently truncated values the tests rejected (that is how one review bug hid). The
@@ -123,22 +130,31 @@ every edit is a full replace that rejects removed talks.
 
 ## Email
 
-**SES + IMAP, not a mail API** *(2026-07)*. The user reads the mailbox in an ordinary mail client. The
-app sends with SES `SendRawEmail` (full header control, IAM-authorized) and appends a copy to the Sent
-folder over IMAP, rather than sending through authenticated SMTP. The mailbox was WorkMail when this
-was decided; the next entry covers the move.
+**Each user sends and receives through their own mailbox** *(2026-12)*, over the provider's SMTP and IMAP
+servers. *Why:* SES could send only from domains the deployment owns, so a second user could not have
+sent as themselves. No setting or permission names one user. It replaces the first design *(2026-07)*,
+one shared mailbox sent from through SES. SES now carries only the app's own email (reminders and
+reconnect notices), from a `no-reply@` address. *Cost:* nobody can send until they connect a mailbox.
 
-**The mailbox moved from WorkMail to Google Workspace; the app kept IMAP** *(2026-12)*. AWS ends WorkMail
-on 2027-03-31. *Why IMAP, not the Gmail API:* the poller uses only standard IMAP and finds the Sent
-folder by its flag, so the move changed a hostname and a credential. *Why an app password, not OAuth:*
-one mailbox does not justify building a consent flow and token storage. *Cost:* an app password works
-without a second factor, and Google revokes it when the account password changes. *Revisit* when a
-second user connects a mailbox; OAuth belongs to that work.
+**Standard SMTP and IMAP, not a provider's mail API** *(2026-07, 2026-12)*. *Why:* a provider is then a few
+settings (`common/mail_providers.py`), not new code. The Sent folder is found by its flag, never by name.
 
-**No cross-account access** *(2026-07)*. The mailbox is outside the app's AWS account; sending uses a
-domain identity in the app's account (domain verification covers every address), and IMAP is
-username/password. When the mailbox was in another AWS account, a cross-account sending authorization
-was rejected as more moving parts.
+**App passwords first, OAuth later** *(2026-12)*. *Why:* they work today with no approval from the provider.
+The login is tried on both servers before anything is saved. *Cost:* an app password works without a
+second factor, and Google revokes it when the account password changes. Signing in with the provider is
+the planned next step.
+
+**Mailbox credentials are encrypted with KMS and stored in the database** *(2026-12)*. *Why:* the
+credential and the connection it belongs to change together in one transaction, and a copy of the
+database alone reveals nothing. Only the API and the poller can decrypt, by the key's own policy, and
+each value is bound to its user. A secret per user in Secrets Manager or Parameter Store was considered;
+it adds a second store to keep in step with the row.
+
+**Mailboxes are polled in parallel through a queue** *(2026-12)*. A dispatcher queues one message per
+mailbox each minute, and each starts its own run. *Why:* polling one after another does not scale, and one
+slow mailbox would hold up everyone. *Follows:* a claim on each mailbox, because SQS can deliver twice;
+at most five runs at once, to protect the shared database; short turns, so one backlog cannot use up all
+five. *Cost:* more parts, and more alarms, than one scheduled function.
 
 **The app reads two consented surfaces, never the whole mailbox** *(2026-07)*: correspondence with
 tracked contacts (or continuing a known thread), and messages the user moves into an Import folder.
@@ -146,11 +162,12 @@ tracked contacts (or continuing a known thread), and messages the user moves int
 **Import by folder move, not forward** *(2026-07)*. *Why:* a move keeps the original message, so its
 `Message-ID` survives and the reply threads at the other end; forwarding rewrites it.
 
-**Store both Message-IDs** *(2026-07)*. SES replaces the header the app mints, so the minted id (the
+**Store both Message-IDs** *(2026-07)*. SES replaced the header the app mints, so the minted id (the
 idempotency key) and the one the recipient sees are both stored and matched. Matching only the minted
-one silently dropped every reply from someone not already a contact.
+one silently dropped every reply from someone not already a contact. Google keeps the minted id, but mail
+sent through SES still gets replies, and another provider may replace it too.
 
-**Intent-then-confirm sends with a client idempotency key** *(2026-07)*. A pending row before SES,
+**Intent-then-confirm sends with a client idempotency key** *(2026-07)*. A pending row before sending,
 discarded only on a clean rejection; an ambiguous failure keeps it. The Message-ID derives from a key
 the SPA holds for the life of a draft, so a retry returns 409 instead of sending twice. The key is
 required, not optional, so the compiler finds every caller.
@@ -160,10 +177,12 @@ message is owed a reply. A gig's threads close only when the gig moves from open
 thread the user reopened is not re-closed by a later edit. An inbound reply that is the thread's
 newest message reopens it, so a reply is never buried.
 
-**An IMAP auth failure alarms; a transient rejection does not; an unrecognised one does**
-*(2026-07, 2026-08)*. *Why:* the worst failure is a poller that runs, finds nothing, and says
-nothing. A transient `[UNAVAILABLE]` once paged on a healthy mailbox; the response code now decides,
-failing toward alarming.
+**A failure goes to whoever can fix it** *(2026-07, 2026-08, 2026-12)*. A refused sign-in is its owner's:
+after ten in a row polling that mailbox stops, and the app and one email tell them. Several mailboxes
+refused at once, an unreachable server and our own errors go to the administrator. *Why:* the worst
+failure is a poller that runs, finds nothing, and says nothing. A login error the code does not recognise
+counts as a refusal, so it cannot go unnoticed. A temporary one, such as `[UNAVAILABLE]`, does not,
+because it once paged on a healthy mailbox.
 
 **A stuck message jams its folder, and alarms** *(2026-10)*. The poller does not skip a message it
 cannot ingest. *Why:* skipping loses mail silently; a jam that pages someone does not. Automatic
@@ -234,7 +253,7 @@ after lunch has missed its purpose, and 185 retries at a bad address damage send
 **Riders are opt-in** *(2026-07)*. Logging or sending never silently schedules a follow-up.
 
 **Accepted dual writes** *(2026-07)*. Follow-up row → schedule, and send → rider row, are not atomic.
-A general outbox was judged not worth its machinery for one user; database first, outside effect
+A general outbox was judged not worth its machinery for so few users; database first, outside effect
 second, everywhere. See [ARCHITECTURE.md §5.2](ARCHITECTURE.md#52-dual-writes-we-accept).
 
 **Appointments are a log, not a calendar** *(2026-08)*. No sync, no invites, no completion state; the

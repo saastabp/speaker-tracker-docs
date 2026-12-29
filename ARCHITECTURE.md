@@ -23,7 +23,7 @@ CORS and no environment-specific API URL baked into the frontend build.
 ```mermaid
 flowchart TB
     subgraph Browser["Browser — React 18 SPA (Vite, Mantine)"]
-        UI["Pages: Dashboard, Pipeline, Venues, Contacts, Emails,<br/>History, Follow-ups, Appointments, Templates, Targets, Talks"]
+        UI["Pages: Dashboard, Pipeline, Venues, Contacts, Emails,<br/>History, Follow-ups, Appointments, Templates, Targets, Talks, Settings"]
         RQ["TanStack Query<br/>cache + optimistic kanban mutations"]
         APICLIENT["api/client.ts — useApi()<br/>fetch('/api' + path)<br/>Bearer ID token + X-User-Timezone<br/>401 → sign-in redirect"]
         UI --> RQ --> APICLIENT
@@ -38,7 +38,7 @@ flowchart TB
         APIB["/api/* behavior<br/>CloudFront Function strips /api"]
     end
 
-    APIGW["API Gateway HTTP API<br/>84 explicit routes<br/>Cognito JWT authorizer in production"]
+    APIGW["API Gateway HTTP API<br/>87 explicit routes<br/>Cognito JWT authorizer in production"]
 
     subgraph Lambdas["ONE API function — Python 3.12, arm64, outside any VPC"]
         LH["app.py — APIGatewayHttpResolver<br/>handlers/*.py are Router modules"]
@@ -66,8 +66,8 @@ flowchart TB
     LH -->|"presigned PUT/GET, MIME"| S3C
 ```
 
-Four more functions run outside the request path — the IMAP poller, the migration runner, and the
-two halves of follow-up reminders (§5).
+Five more functions run outside the request path — the mail dispatcher and the poller it feeds, the
+migration runner, and the two halves of follow-up reminders (§5).
 
 **Key facts**
 
@@ -143,8 +143,13 @@ function's logs.
 - **Session.** No full-screen login splash: the app lands on its normal shell with a *Sign in* link,
   and a deep link followed while signed out is restored after the redirect. The refresh token lasts
   90 days; `automaticSilentRenew` rolls the access token over with the refresh-token grant, and
-  tokens live in `localStorage` so a browser restart stays signed in. That trade fits a single user
-  on a fixed desktop; revisit it for multiple users or mobile.
+  tokens live in `localStorage` so a browser restart stays signed in. Any script injected into the page
+  could read them there; revisit that trade for mobile or a wider release.
+- **Signing out ends Cognito's session too,** so the next person on a shared computer cannot get in
+  without a password. The SPA takes its pages down, clears the loaded data and the saved sign-in, and
+  goes to Cognito's `/logout`, which returns to the app. Its address comes from `/config.json`
+  (`cognitoUrl`). Other open tabs start over when the saved sign-in is removed or becomes someone
+  else's (`auth/OidcSession.tsx`).
 - **Cognito is invite-only** (`selfSignUpEnabled: false`, administrator-created users,
   `removalPolicy: RETAIN`).
 
@@ -198,12 +203,16 @@ HTTP framework or `os.environ`, and `common/` cannot import `core`, `repositorie
 backend/src/
   app.py          resolver + include_router + the exception handler (HTTP composition root)
   api_handler.py  lambda_handler for the API function: entry/exit logging, metrics
-  handlers/       one Router module per route group, the four other functions' entry points,
+  handlers/       one Router module per route group, the five other functions' entry points,
                   and edge helpers:
                     context.py    authenticate(): principal → connection → user upsert
                     params.py     path/query parsing: path_int (bad id → 404), query_choice,
                                   query_bool (only "true"/"false"; anything else → 400)
                     responses.py  detail-response composition, so no route imports a sibling
+                    poll_queue.py  the polling messages: sending them, and marking who has one
+                    mail_ingest.py  decides on one received message and saves it
+                    mail_transport.py  how a user's email leaves: their mailbox, or simulated
+                    app_email.py  the app's own email, through SES
   core/           pure business logic
                     opportunities  status transitions, the closed_at predicate
                     outreach       outreach-kind inference
@@ -222,17 +231,21 @@ backend/src/
                     email_inbound  inbound write — idempotent ingest, reopen on reply
                     email_imports  the pending-import queue and its link actions
                     imap_cursors   per-folder poll watermarks
+                    mailboxes      each user's connection, and who polls it when
   models/         pydantic request/response models; limits.py holds the shared size caps
   migrations/     runner.py + forward-only .sql (DATABASE.md §6)
   common/         the edge
                     db         connection reuse, reconnect, strict sql_mode, transactions
                     storage    S3: presigned PUT/GET, upload_key, object reads and writes
-                    mail       outbound MIME assembly + the SES call
+                    mail       outbound MIME assembly + the SES call for the app's own email
                     mail_parse inbound parsing — headers for the poller, bodies for the thread view
                     imap       connection, auth, folder topology, Sent-folder APPEND
                     imap_poll  message-level operations: select, UID search, fetch, move
                     scheduler  EventBridge Scheduler put/delete
-                    secrets    cached Secrets Manager reads
+                    smtp       sending through a user's own mailbox
+                    mail_providers  each supported provider's servers and limits
+                    mailbox_login  tries both sign-ins before a mailbox is saved
+                    mailbox_credentials  KMS encryption of each mailbox's password
                     http · auth · errors · tz · logger · aws
 ```
 
@@ -250,8 +263,8 @@ The email modules split reads from writes on both sides (`email_sends`/`email_th
 - **Request limits.** Every request-model string has a `max_length` equal to its column width, and
   every field writing a `TEXT` column is capped at `models/limits.MAX_TEXT_CHARS` (16,000).
   `tests/test_model_widths.py` checks the caps against the migrated schema. An email may have at most
-  `MAX_RECIPIENTS` (50) To + Cc recipients — SES's limit — enforced on the model, so a reply-all
-  derived from a large thread is covered too.
+  `MAX_RECIPIENTS` (50) To + Cc recipients, enforced on the model, so a reply-all derived from a large
+  thread is covered too.
 - **Uploads never pass through the API.** The server issues a presigned PUT for a key **it**
   chooses — `common/storage.upload_key(prefix, user_id, filename)` is the one place the
   `<prefix><user_id>/<uuid>/<filename>` layout is written — the browser PUTs straight to S3
@@ -280,7 +293,7 @@ WARNING, else INFO). `log_event` is never enabled — the raw event carries the 
 ## 3. API routes
 
 Every route is a **`Router` module inside the one API function**, registered in `app.py`. The
-`ROUTES` table in `infra/cdk/lib/api-stack.ts` declares all **84** path/method pairs on the HTTP API
+`ROUTES` table in `infra/cdk/lib/api-stack.ts` declares all **87** path/method pairs on the HTTP API
 and decides, per route, whether the JWT authorizer applies.
 
 **Routes are explicit, not `ANY /{proxy+}`:** `/health` stays unauthenticated for uptime checks, and
@@ -306,6 +319,7 @@ the gateway rejects unknown paths itself.
 | `emails.py` | GET `/emails/threads` (`?include_closed=`), GET `/emails/threads/{id}`, POST `/emails/send`, POST `/emails/attachments` (presigned upload), POST `/emails/threads/{id}/replies`, POST `/emails/threads/{id}/read` \| `/close` \| `/reopen` — verbs, not a PATCH, because each is a distinct transition (closing a closed thread is a 404) |
 | `email_imports.py` | GET `/emails/imports`, PUT `/emails/threads/{id}/contact`, PUT `/emails/threads/{id}/opportunity` — PUT because they set a property, so re-sending the same value succeeds |
 | `image_senders.py` | GET/PUT/DELETE `/image-senders` — senders whose remote images load automatically |
+| `mailbox.py` | GET/DELETE `/mailbox`, POST `/mailbox/app-password` — the caller's own mailbox, at most one, so no id. Connecting signs in to the provider first and saves nothing unless both receiving and sending work |
 | `talks.py` | GET/POST `/talks`, GET/PUT/DELETE `/talks/{id}` |
 | `materials.py` | GET/POST `/materials`, POST `/materials/upload-url`, PUT `/materials/{id}` (name, description and talk — a full replace), DELETE `/materials/{id}`, PUT `/materials/{id}/file` (replace the bytes, keeping id, name and talk), GET `/materials/{id}/url` (presigned GET; `?disposition=attachment` to download) |
 | `signatures.py` | GET/POST `/signatures`, PUT/DELETE `/signatures/{id}`, GET `/signatures/default` |
@@ -334,19 +348,23 @@ mail client is a peer, not something the app reads through.
 
 ### 4.1 Topology
 
-The mailbox is on **Google Workspace**, outside AWS. The app needs no Google API or OAuth client to use
-it, for two independent reasons:
+Each user connects **their own mailbox** in Settings, and no setting or permission names one for the
+whole deployment. The provider is outside AWS; Google is the one supported so far. The app needs no
+Google API or OAuth client, because both directions sign in with the address and a Google **app
+password**. Google revokes an app password when the account password changes. The poller then finds its
+sign-in refused, and the owner is asked to reconnect (§4.4).
 
-- **Sending** uses an SES **domain identity** for the business domain, verified with DKIM in the
-  app's account in **us-east-1**. Domain verification covers every address on the domain, so the
-  app can send as the user's address with no per-address identity. The SES client is constructed
-  for us-east-1 while the functions run in us-west-2 — a client argument, not an architectural seam.
-  The identity is **referenced, never created**, by CDK: it was verified outside CDK and other
-  senders on the domain depend on it.
-- **IMAP is username/password**: the address and a Google **app password**. Google revokes an app
-  password when the account password changes, which the poller reports as refused credentials (§4.4).
+- **Users' email** goes out over the provider's SMTP server, signed in as the user
+  (`common/smtp.py`), and comes in over IMAP.
+- **The app's own email**, meaning reminders and the notice that a mailbox needs reconnecting, goes
+  through SES from a `no-reply@` address (`handlers/app_email.py`). Only the two functions that send it
+  have permission to, and only as that address. The API has none, so a user's email can never fall back
+  to a shared sender.
 
-The account ids, mailbox and identity names live in `infra/cdk/lib/config.ts`.
+SES uses a **domain identity** verified with DKIM in the app's account in **us-east-1**, while the
+functions run in us-west-2; the region is a client argument. CDK **references** the identity and never
+creates it, because other senders on the domain depend on it. Its name and the `no-reply@` address live
+in `infra/cdk/lib/config.ts`.
 
 ```mermaid
 flowchart TB
@@ -354,14 +372,15 @@ flowchart TB
         COMP["Composer / reply box (Tiptap)"]
         SEND["POST /emails/send · /replies"]
         MIME["common/mail.py<br/>raw MIME, minted Message-ID,<br/>In-Reply-To + References on reply"]
-        SES["SES SendRawEmail (us-east-1)<br/>DKIM-signed"]
-        EXT["SES replaces the Message-ID —<br/>store it as external_message_id"]
-        APPEND["common/imap.py<br/>APPEND to the \\Sent folder"]
+        SMTP["common/smtp.py<br/>the provider's SMTP server,<br/>signed in as the user"]
+        APPEND["common/imap.py<br/>APPEND to the \\Sent folder,<br/>unless the provider files its own copy"]
     end
 
-    subgraph Poll["Inbound — imap-poll, every minute"]
+    subgraph Poll["Inbound — one run per mailbox, in parallel"]
+        DISPATCH["mail-dispatch, every minute<br/>one message per connected mailbox"]
+        QUEUE[["SQS mail-poll queue<br/>starts imap-poll, 5 runs at most"]]
         CUR["imap_folder_cursors<br/>check UIDVALIDITY"]
-        FETCH["common/imap_poll.py<br/>UID search above the cursor, BODY.PEEK[]<br/>INBOX · \\Sent · Import"]
+        FETCH["common/imap_poll.py<br/>UID search above the cursor<br/>headers first, then our messages in full<br/>Import · \\Sent · INBOX"]
         MATCH["core/email_threading (pure)<br/>header chain via email_matching<br/>(message_id OR external_message_id),<br/>fallback: sender + subject + window"]
         SCOPE{"in scope?"}
         DROP["ignored — never stored"]
@@ -372,10 +391,10 @@ flowchart TB
     BADGE["email_imports<br/>'N emails awaiting import'"]
     MBOX[("Mailbox<br/>mail client = peer IMAP client")]
 
-    COMP --> SEND --> MIME --> SES --> MBOX
-    SES --> EXT
+    COMP --> SEND --> MIME --> SMTP --> MBOX
     MIME --> APPEND --> MBOX
-    MBOX --> CUR --> FETCH --> MATCH --> SCOPE
+    DISPATCH --> QUEUE --> CUR --> FETCH --> MATCH --> SCOPE
+    MBOX -->|"IMAP"| FETCH
     SCOPE -->|"continues a thread · tracked contact · imported"| STORE
     SCOPE -->|"none of those"| DROP
     STORE -->|"Import only — after the row commits"| MOVE
@@ -384,24 +403,49 @@ flowchart TB
 
 ### 4.2 Outbound
 
-A send writes a **pending** row, calls SES, then confirms (§5.2 explains why). The minted
+A send first checks that the user has a mailbox that can send, and refuses with **409** if not, before
+writing anything. It then writes a **pending** row, sends, and confirms (§5.2 explains why). The minted
 `Message-ID` is derived from a client **idempotency key** held constant for the life of a draft, so a
 retry after an ambiguous failure hits `UNIQUE(user_id, message_id)` and returns **409** instead of
-sending twice. SES replaces that header on the way out, so both ids are stored
-([DATABASE.md](DATABASE.md#email_messages)) and replies are matched against either.
+sending twice. Google keeps that header. A provider that replaces it, as SES did for messages sent before
+users had their own mailboxes, needs both ids stored ([DATABASE.md](DATABASE.md#email_messages)), and
+replies are matched against either.
 
 The Message-ID's domain and the inline-image Content-IDs both use the sender's domain
 (`core.email_headers.sender_domain`); a sender address with no domain fails before anything is
-written. The SES envelope uses bare, de-duplicated addresses while the headers keep display names, so
-someone in both To and Cc gets one copy.
+written. The envelope uses bare, de-duplicated addresses while the headers keep display names, so
+someone in both To and Cc gets one copy. If the provider refuses some addresses, everyone else is still
+sent the message and the composer names the ones refused.
 
-After a successful send the message is appended to the mailbox's Sent folder — discovered by its
+Google files its own copy of a sent message. For a provider that does not, the message is appended to
+the mailbox's Sent folder — discovered by its
 `\Sent` SPECIAL-USE flag, never assumed by name — so it shows in the user's mail client.
 
 An email attachment is **a copy of the bytes, never a link**: a library material attached to a
 message is copied into the MIME, so replacing the material later never changes mail already sent.
 
 ### 4.3 Inbound — the poller
+
+**Each mailbox is polled by its own run, in parallel,** so one that is slow or failing holds up nobody
+else. Every minute `mail-dispatch` (`handlers/poll_dispatch.py`) puts one message in an SQS queue for
+each connected mailbox, and each message starts one `imap-poll` run. The message carries ids and a time,
+never an address or a credential. With no mailbox connected, nothing is queued.
+
+- **At most five runs at once** (`MAX_POLLS_AT_ONCE` in `infra/cdk/lib/mail-polling.ts`), to protect the
+  shared database from too many connections.
+- **One message waits per mailbox.** The dispatcher marks a mailbox before it sends the message, and skips
+  it while the mark lasts. Without that, a queue that fell behind would fill with repeats.
+- **One run polls a mailbox at a time.** SQS can deliver a message twice, so a run first claims the
+  mailbox with one conditional update, and stops if it cannot. The claim outlasts the function's time
+  limit, so a run that crashed blocks its mailbox for under three minutes.
+- **Nothing is redelivered.** A message expires after 5 minutes, and the next minute's message is the
+  retry, so there is no dead-letter queue.
+- **A backlog drains in short turns.** A run starts no new message after 20 seconds. If mail is left and it
+  got somewhere, the mailbox goes to the back of the queue at once. If it got nowhere it waits for the next
+  minute, so a stuck message cannot loop. Import, Sent and INBOX share the time, and each gets at least one
+  message.
+- **A user can reconnect or disconnect during a run.** Each of those raises the mailbox's `generation`, and
+  every save first checks that it has not changed, so an old run cannot write over a new connection.
 
 **Scope: two consented surfaces, never the whole mailbox.** (a) correspondence with a tracked
 contact, matched on the `(user_id, email)` index, or continuing a thread the app already has; (b)
@@ -429,36 +473,48 @@ behind it.
 **Non-negotiables for a one-minute interval:**
 
 - A **per-folder cursor** (`imap_folder_cursors`), with `UIDVALIDITY` checked and the cursor reset if
-  it changed — stale UIDs either re-import everything or skip mail forever. The check cannot detect a
-  move to a mail host that reports the same value; that needs a manual reset
-  ([OPERATIONS.md §4](OPERATIONS.md#4-common-tasks)).
+  it changed — stale UIDs either re-import everything or skip mail forever. **A folder's first poll only
+  records where new mail begins,** so nothing older is imported. Positions are kept when the same address
+  reconnects, so mail that arrived meanwhile is picked up, and dropped when the address changes. Neither
+  check can detect the same address moving to a mail host that reports the same `UIDVALIDITY`; that needs
+  a manual reset ([OPERATIONS.md §4](OPERATIONS.md#4-common-tasks)).
 - **Idempotent ingest**: `UNIQUE(user_id, message_id)` makes a re-delivered or re-imported message a
   duplicate, not a second row, and raw MIME is written to S3 *before* the row, so a row never points
-  at a missing object. Reserved concurrency 1 prevents pile-up; it is not what makes overlap safe.
-- The IMAP credential is **cached at module scope**, not fetched every minute, and every path
-  **logs out** in a `finally` — the mail server caps simultaneous connections per mailbox and the
-  user's own client already holds some.
-- A poll reads at most a capped number of messages and defers the rest to later polls.
+  at a missing object. This, not the claim, is what makes a repeated poll harmless.
+- **Headers first.** Headers are read 50 messages at a time, and the rest of a message is downloaded only
+  if it belongs in the app, one message at a time. Most mail in an ordinary inbox does not.
+- The credential is read and decrypted by each run and never kept, and every path **logs out** in a
+  `finally` — the mail server caps simultaneous connections per mailbox and the user's own client
+  already holds some.
+- A poll looks at no more than 200 messages per folder (`MAX_UIDS_PER_POLL`) and leaves the rest to later
+  polls.
 
 ### 4.4 Poller failure modes
 
 The project's worst failure is a poller that keeps running, finds nothing, and stops threading mail
-with no error anywhere. Failures are separated **by type**, not by log text:
+with no error anywhere. Failures are separated **by type**, not by log text, and each goes to whoever can
+fix it:
 
-| Failure | Handling | Signal |
+| Failure | Handling | Who is told |
 |---|---|---|
-| **Credentials refused** (`ImapAuthError`, after one retry with a freshly fetched secret) | The invocation fails | Lambda `Errors` → `imap-poll-failures` alarm |
-| **Transient connection trouble** — unreachable host, timeout, or a login the server rejects as temporary (`[UNAVAILABLE]` and the other `TRANSIENT_LOGIN_CODES`) | Logged at WARNING; the whole poll waits for the next minute | none — a minute of delay costs nothing |
-| **One message or folder keeps failing** — a message that will not ingest or move, a folder that will not open | Logged at ERROR with a `poll_stuck` key; that folder's cursor holds so the message is retried, while the other folders carry on | `imap-poll-stuck` alarm after ~15 minutes of steady failure |
+| **Sign-in refused** (`ImapAuthError`) | The run ends normally and the refusal is counted. After 10 in a row, about ten minutes, the mailbox is marked `needs_reconnect` and polling it stops | Its owner, in the app and by one email |
+| **Two or more mailboxes being refused at once** | The same for each | The administrator too: `mailboxes-refused` alarm, since the cause is probably not the owners |
+| **Mail server unreachable** — no connection, a timeout, or a login rejected as temporary (`[UNAVAILABLE]` and the other `TRANSIENT_LOGIN_CODES`) | Logged at WARNING with a `poll_stuck` key; the mailbox waits for the next minute. Never counted as a refusal | The administrator, after ~15 minutes of steady failure: `imap-poll-stuck` |
+| **One message or folder keeps failing** — a message that will not ingest or move, a folder that will not open | Logged at ERROR with the same key; that folder's cursor holds so the message is retried, while the other folders carry on | The same alarm |
+| **Our own side fails** — the database, KMS, or a run out of time | The invocation fails. Never counted as a refusal | The administrator, within minutes: `imap-poll-failures` |
 
-**An unrecognised login rejection counts as an auth failure**: a false alarm is recoverable, a
-silenced one is exactly the failure this table exists to prevent.
+**An unrecognised login rejection counts as a refusal.** Some clear up by themselves, which is why one is
+not enough to stop a mailbox. Treating them as harmless could leave a mailbox silently unread.
+
+**The dispatcher is watched too,** because if it stops, nothing else reports anything: it has alarms for
+failing, running slowly and not starting at all. Two more cover mail that waits too long to be polled and a
+mailbox that never catches up (§6.2).
 
 **A stuck message jams its folder deliberately.** Skipping it would lose mail silently; holding it
 means no later mail in that folder is processed until someone looks, which is why it alarms. The
 same rule covers the IMAP `MOVE` fallback: on a server without `MOVE`, the poller copies, flags
 `\Deleted` and expunges, and a copy or flag that fails raises, so the cursor holds and the move is
-retried rather than leaving the original behind in Import. What to do when either alarm fires is in
+retried rather than leaving the original behind in Import. What to do when an alarm fires is in
 [OPERATIONS.md](OPERATIONS.md).
 
 ### 4.5 Threads
@@ -481,13 +537,20 @@ retried rather than leaving the original behind in Import. What to do when eithe
   was opened, when, and from where — until the user allows them for one message or always for that
   sender (`image_trusted_senders`, keyed by full address).
 
-### 4.6 The IMAP credential
+### 4.6 Mailbox credentials
 
-CDK owns the Secrets Manager **resource** (tags, `RETAIN`, read grants to the poller and to the API
-function, which appends sent mail to the mailbox); the **value** is written once, outside CDK.
-Reading it from a config file at synth time would force `SecretValue.unsafePlainText()`, embedding the
-password in the synthesized template, the CDK staging bucket and CloudFormation. The secret does
-**not** rotate. How to set it is in `docs/OPERATIONS.local.md` (not in the repository).
+A user connects a mailbox in Settings with its address and an app password. The app signs in to both of
+the provider's servers first, and saves nothing unless receiving and sending both work. An address can be
+connected to one account at a time.
+
+Each mailbox's app password is stored on its row in `mailboxes`, encrypted with a KMS key that only the
+API and the poller may use (`common/mailbox_credentials.py`). The user's id is bound into the
+encryption, so one user's value cannot be decrypted as another's, and a copy of the database alone
+reveals nothing. Disconnecting erases it and keeps the threads. If the key were lost, every user would have
+to reconnect, so production keeps it even if the stack is deleted.
+
+The Messaging stack still holds the secret of the single shared mailbox that earlier releases used.
+Nothing reads it; it is kept so that a release can be rolled back.
 
 ---
 
@@ -495,31 +558,37 @@ password in the synthesized template, the CDK staging bucket and CloudFormation.
 
 `handlers/emails._deliver` owns the order of a send and calls a transport
 (`handlers/mail_transport.py`) for the steps that touch the outside world. Production's sends through
-SES and copies to Sent. Sandbox's (`MAIL_MODE=simulated`) sends nothing: a message to the other
-sandbox user is handed to `handlers/imap_poll.ingest_one`, the same function that files real inbound
+the user's mailbox. Sandbox's (`MAIL_MODE=simulated`) normally sends nothing: a message to the other
+sandbox user is handed to `handlers/mail_ingest.ingest_one`, the same function that files real inbound
 mail, so matching, threading and storage are exercised for real.
 
 - The two mailboxes use the reserved `.test` domain. Adding `+import` to the mailbox name delivers as
   if the message had been dragged into the Import folder. Any other address is recorded as sent and
   goes nowhere.
 - As with real mail, a message from someone who is not a contact and matches no thread is skipped.
-- **Permissions enforce it, not the code.** The sandbox API function may not send, and nothing in
-  sandbox may read the mailbox secret. Reminders are still really sent, so that path can be tried,
-  but IAM allows only the ops address as recipient. `infra/cdk/test/simulated-mail.test.ts` pins both.
+- **A sandbox user who connects a mailbox really sends through it,** so that path can be tried before
+  production. Every recipient must be on the list in `infra/cdk/lib/config.ts` (`sandboxRecipients`), or
+  the whole email is refused before anything is saved; an empty list allows nobody. The code enforces
+  this, because IAM has no say over another company's mail server. A mailbox that needs reconnecting is
+  refused, not simulated, and disconnecting it goes back to simulated mail.
+- **Permissions limit what still goes out through SES.** Reminders and reconnect notices are really sent,
+  so that path can be tried, but IAM allows only the ops address as recipient
+  (`infra/cdk/test/simulated-mail.test.ts`).
 - `MAIL_MODE=simulated` outside sandbox fails the cold start, and the stack refuses it for production.
 
 ## 5. Background work
 
 | Trigger | Function | Purpose |
 |---|---|---|
-| EventBridge rule, `rate(1 minute)` — enabled in **one** environment only | `imap-poll` | Reply threading and imports (§4) |
+| EventBridge rule, `rate(1 minute)` | `mail-dispatch` | Queue each connected mailbox for polling; email owners who must reconnect; flag mailboxes refused or falling behind (§4.3) |
+| SQS (the `mail-poll` queue) | `imap-poll` | Poll one mailbox: reply threading and imports (§4.3) |
 | EventBridge Scheduler, one-shot `at()` per follow-up | `followup-notify` | The due-date reminder email |
 | SQS (the reminders' dead-letter queue) | `followup-failed` | Record and alarm on a reminder that gave up |
 | CDK `Trigger`, during each deploy | `migrate` | Apply pending migrations; a failure fails the deploy |
 
-**Exactly one environment polls the mailbox.** Two pollers would race over the Import folder, and a
-dragged message would land in one database at random. Production polls; sandbox's rule is deployed
-disabled, so the function can still be invoked by hand. A CDK test pins this.
+**Both environments poll, but only the mailboxes connected there.** Never connect one mailbox in both. The
+two would race over its Import folder, and a dragged message would land in one database at random. Nothing
+prevents it, because each environment sees only its own database.
 
 ### 5.1 Follow-up reminders
 
@@ -562,27 +631,27 @@ Three operations commit to the database **and** to something outside it. None is
 | # | The pair | If the second half fails | Mitigation |
 |---|---|---|---|
 | 1 | `follow_ups` row → EventBridge schedule | Row exists, no reminder will fire | Logged at WARNING |
-| 2 | `email_messages` row → SES send | Depends on how SES fails (below) | Intent-then-confirm, compensation only on clean rejection, a client idempotency key |
-| 3 | SES send → the rider's `follow_ups` row | Email sent, no reminder set | Logged; the send still succeeds |
+| 2 | `email_messages` row → sending the message | Depends on how it fails (below) | Intent-then-confirm, compensation only when nothing can have gone out, a client idempotency key |
+| 3 | Sending the message → the rider's `follow_ups` row | Email sent, no reminder set | Logged; the send still succeeds |
 
 **#2 in full** (`handlers/emails._deliver`):
 
-| SES outcome | Result |
+| Outcome | Result |
 |---|---|
-| Clean rejection (`ClientError`) | Pending row discarded, error returned — nothing sent, nothing recorded |
+| Refused, or no contact made before the message itself | Pending row discarded, error returned — nothing sent, nothing recorded |
 | Sent, then the confirm write fails | Row stays pending, logged loudly — recorded but unconfirmed |
-| **Ambiguous** — timeout, dropped response (`BotoCoreError`) | Pending row **kept**, logged at ERROR — delivery unknown |
+| **Ambiguous** — contact lost while handing over the message | Pending row **kept**, logged at ERROR — delivery unknown |
 
-botocore's two exception roots decide it: a `ClientError` means SES received the request and refused
-it, so compensation is safe; anything else means delivery is unknown, and discarding the row would
-erase the only record of a message that may already be in someone's inbox.
+`common/smtp.py` tells them apart: `SmtpOutcomeUnknownError` is deliberately not an `SmtpError`, so
+code that handles a clean failure cannot catch it by accident. Discarding the row then would erase the
+only record of a message that may already be in someone's inbox.
 
 **The rule everywhere else: the database commits first, the outside effect second.** A missing side
 effect is quiet and fixable by hand; a side effect with no row behind it is actively wrong — a
 reminder about a follow-up that does not exist, or a schedule nobody can cancel.
 
 **A general fix is not worth it here.** A transactional outbox would make all three reliable at the
-cost of a dispatcher, at-least-once delivery and idempotent consumers. For one user, whose worst
+cost of a dispatcher, at-least-once delivery and idempotent consumers. For a few users, whose worst
 case is one reminder not set on a day they can see the email in the thread anyway, that is more
 machinery than the failure justifies. More users, or reminders that chase money, would change that.
 
@@ -599,8 +668,8 @@ flowchart TB
     SHARED["Shared database coordinates<br/>(SSM parameters, read at synth)"]
     AUTH["&lt;env&gt;-Auth<br/>Cognito pool, client, Managed Login"]
     CERT["&lt;env&gt;-Cert (us-east-1)<br/>ACM certificate"]
-    MSG["&lt;env&gt;-Messaging<br/>IMAP credential secret"]
-    API["&lt;env&gt;-Api<br/>HTTP API · 5 functions · content bucket<br/>Scheduler group + role · reminder DLQ<br/>ops topic + 3 alarms · migrate Trigger"]
+    MSG["&lt;env&gt;-Messaging<br/>unused secret, kept for rollback"]
+    API["&lt;env&gt;-Api<br/>HTTP API · 6 functions · content bucket<br/>mail polling queue + rule · mailbox KMS key<br/>Scheduler group + role · reminder DLQ<br/>ops topic + alarms · migrate Trigger"]
     FE["&lt;env&gt;-Frontend<br/>S3 · CloudFront + 2 functions · DNS alias"]
 
     SHARED -->|"SSM lookup"| API
@@ -610,7 +679,7 @@ flowchart TB
     API -->|"HTTP API as the /api/* origin"| FE
 ```
 
-`Messaging` imports and exports nothing; the API function and the poller read its secret by name.
+`Messaging` imports and exports nothing, and nothing reads its secret any more (§4.6).
 
 **Stack ids are `<app>-<env>-<Role>`** (for example `speaker-tracker-prod-Api`). Sandbox deploys
 three stacks; production adds `Auth` and `Cert`.
@@ -619,16 +688,16 @@ three stacks; production adds `Auth` and `Cert`.
 |---|---|---|---|
 | `Auth` | us-west-2 | Cognito user pool (Essentials plan, invite-only), SPA client, Managed Login branding | production |
 | `Cert` | **us-east-1** | ACM certificate for the app's domain (CloudFront requires us-east-1), DNS-validated | production |
-| `Messaging` | us-west-2 | The IMAP credential secret (resource only — §4.6) | both |
-| `Api` | us-west-2 | HTTP API + JWT authorizer (production), the five functions, the content bucket, the 1-minute poll rule, the Scheduler group and its invoke role, the reminder dead-letter queue, the ops SNS topic and its three alarms, the migrate `Trigger` | both |
+| `Messaging` | us-west-2 | The secret of an earlier release's shared mailbox, unused (§4.6) | both |
+| `Api` | us-west-2 | HTTP API + JWT authorizer (production), the six functions, the content bucket, the 1-minute dispatch rule and the polling queue, the KMS key for mailbox credentials, the Scheduler group and its invoke role, the reminder dead-letter queue, the ops SNS topic and its alarms, the migrate `Trigger` | both |
 | `Frontend` | us-west-2 | Private SPA bucket (OAC), CloudFront with the S3 and `/api/*` origins and two CloudFront Functions, `/config.json`, the DNS alias (production) | both |
 
 **Sandbox** deploys no Cognito, certificate or DNS record: it serves from the default
-`*.cloudfront.net` domain with an open gateway (`ENV_TYPE=sandbox`, `AUTH_MODE=dev`), its poll rule
-disabled and its mail simulated (`MAIL_MODE=simulated`, §4.7).
+`*.cloudfront.net` domain with an open gateway (`ENV_TYPE=sandbox`, `AUTH_MODE=dev`) and simulated mail
+(`MAIL_MODE=simulated`, §4.7). It polls like production, but usually has no mailbox connected.
 
 Deploy commands, ordering and post-deploy checks are in [OPERATIONS.md](OPERATIONS.md). **`Api` and
-`Frontend` deploy together** — §6.2 explains why.
+`Frontend` deploy together** — §6.3 explains why.
 
 ### 6.1 Functions
 
@@ -636,7 +705,8 @@ Deploy commands, ordering and post-deploy checks are in [OPERATIONS.md](OPERATIO
 |---|---|---|---|---|
 | `api` | 1024 MB | 15 s | 5 in production, none in sandbox | API Gateway |
 | `migrate` | 512 MB | 300 s | 1 in production, none in sandbox | CDK `Trigger` on deploy |
-| `imap-poll` | 512 MB | 120 s | 1 | EventBridge rule, every minute |
+| `mail-dispatch` | 512 MB | 55 s | none | EventBridge rule, every minute |
+| `imap-poll` | 512 MB | 120 s | none; its queue starts at most 5 at once | SQS, batch size 1 |
 | `followup-notify` | 256 MB | 30 s | none | EventBridge Scheduler |
 | `followup-failed` | 512 MB | 30 s | none | SQS, batch size 1 |
 
@@ -645,23 +715,36 @@ All are Python 3.12 on arm64, built from one backend bundle, each with its own l
 fast as at 512 MB for about the same cost. Reserved concurrency 5 bounds connections to the shared
 micro instance, and the 15 s timeout stays under API Gateway's 30 s integration limit, so the
 function's own timeout is the one that reports. No provisioned concurrency — it is not worth paying to
-save one user a cold start.
+save a few users a cold start.
 
 ### 6.2 Alarms
 
-All three publish to **one** SNS topic, `<app>-<env>-ops-alerts`, with an email subscription. One
+All of them publish to **one** SNS topic, `<app>-<env>-ops-alerts`, with an email subscription. One
 topic on purpose: a confirmed subscription is the only thing between an alarm and a person, and each
-extra topic is another confirmation link that someone must remember to click.
+extra topic is another confirmation link that someone must remember to click. They go to the site's
+administrator, because none is about something a user can fix.
 
 | Alarm | Watches | Fires on |
 |---|---|---|
-| `imap-poll-failures` | Lambda `Errors` on the poller | any error in 5 minutes (credentials refused) |
-| `imap-poll-stuck` | log metric filter `{ $.poll_stuck = "*" }` → `SpeakerTracker/ImapPoll` `StuckPolls-<env>` | ≥ 3 in each of 3 consecutive 5-minute periods |
+| `imap-poll-failures` | Lambda `Errors` on the poller | any error in 5 minutes: our side, never a refused password |
+| `imap-poll-stuck` | log lines with a `poll_stuck` key | ≥ 3 in each of 3 consecutive 5-minute periods |
+| `mail-poll-waiting` | age of the oldest message in the polling queue, while any is waiting | ≥ 3 minutes, for 2 minutes running |
+| `mail-dispatch-failures` | Lambda `Errors` on the dispatcher | 2 in 5 minutes |
+| `mail-dispatch-stopped` | invocations of the dispatcher | none for 15 minutes |
+| `mail-dispatch-slow` | the dispatcher's duration | ≥ 45 s, 3 minutes running (it is stopped at 55 s) |
+| `mailboxes-refused` | the dispatcher's `mailboxes_refused` log key | 2 or more mailboxes, each refused 3 times or more in a row |
+| `mailboxes-behind` | the dispatcher's `mailboxes_behind` log key | a mailbox with mail left over after every poll for 30 minutes |
 | `followup-failures` | invocations of `followup-failed` | any invocation in 5 minutes |
+| `lambda-concurrency` *(production only)* | simultaneous Lambda runs in the whole account and region | ≥ 70% of the account's limit |
+| `lambda-throttles` *(production only)* | Lambda runs refused in the whole account and region | any in a minute |
 
-Each alarm treats missing data as not breaching, so a quiet minute is not a failure, and each
-description says what to check. The metric name carries the environment because both environments
-share an account and region.
+- **Missing data is not a failure,** except for `mail-dispatch-stopped`, where silence is the failure.
+- **The last two cover every app in the account,** so one environment creates them (`accountConcurrency` in
+  `config.ts`); two copies would report everything twice.
+- **Log-based alarms match a key, not the wording,** so rewording a line cannot disarm one. Their metric
+  names (`SpeakerTracker/ImapPoll`, `<name>-<env>`) carry the environment because both share an account
+  and region.
+- Each description says what to check, and [OPERATIONS.md §3](OPERATIONS.md#3-alarms) has the full steps.
 
 ### 6.3 CDK details that are easy to get wrong
 
@@ -695,9 +778,9 @@ share an account and region.
   `PutMetricData`.
 - **Tracing** is wired but disabled (`POWERTOOLS_TRACE_DISABLED=true`); turn it on per environment
   when investigating.
-- **Configuration vs secrets.** Everything except the IMAP credential is an environment variable
-  resolved at deploy time. The IMAP credential is the only runtime secret (`common/secrets.py`,
-  cached). Sending needs no credential — SES is IAM-authorized.
+- **Configuration vs secrets.** All configuration is environment variables resolved at deploy time. The
+  only secrets are users' mailbox passwords, encrypted in the database (§4.6). The app's own email needs
+  no credential — SES is IAM-authorized.
 
 ---
 
@@ -732,6 +815,7 @@ frontend/src/
 | `/follow-ups` | Reminders, including completed ones |
 | `/appointments` | Logged meetings; upcoming and past |
 | `/templates`, `/targets`, `/talks` | Message templates, targets, talks and materials |
+| `/settings` | The user's own mailbox: connect, reconnect or disconnect it |
 
 **TanStack Query owns server state.** The optimistic kanban drag (move card → `PATCH
 /opportunities/{id}/status` → roll back on failure) is why it is not optional. Mutations invalidate
@@ -780,8 +864,8 @@ framework and `os.environ` in core; `backend/src/common/.ruff.toml` bans `core`,
 **Frontend**: `tsc` and vitest (run in `TZ=Pacific/Honolulu`, so date bugs that only show far from
 UTC show up). `changelog.test.ts` guards `CHANGELOG.md`: it must parse, its newest release must be
 the package version, and versions and dates only go forward. **Playwright** end-to-end tests
-(`frontend/e2e/`) drive a fresh sandbox build in Chromium with the API stubbed; they run locally,
-not in CI yet. **Infra**: jest over the synthesized stacks — authorizer wiring, the single poller,
+(`frontend/e2e/`) drive fresh sandbox and production builds in Chromium with the API stubbed; they run locally,
+not in CI yet. **Infra**: jest over the synthesized stacks — authorizer wiring, mail polling,
 the alarms and their topic, cross-stack references, the policy-size guard, the CloudFront Functions.
 
 **CI** (`.github/workflows/ci.yml`) runs on pull requests and on every branch push:

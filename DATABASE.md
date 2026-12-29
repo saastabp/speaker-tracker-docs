@@ -4,7 +4,7 @@
 over TLS with IAM database authentication. Every table is `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 COLLATE=utf8mb4_0900_ai_ci` (one column-level exception, §5).
 
-**The schema is exactly what `backend/src/migrations/0001`–`0018` build.** This document describes
+**The schema is exactly what `backend/src/migrations/0001`–`0021` build.** This document describes
 it and explains why it is shaped that way; when the two disagree, the migrations win and this file
 is the bug. Migrations are applied by `migrations/runner.py` (§6).
 
@@ -30,7 +30,7 @@ is the bug. Migrations are applied by `migrations/runner.py` (§6).
 - **Catalog tables, not ENUMs.** Every vocabulary is a table sharing
   `id / short_name UK / description / sort_order / created_at / updated_at / deleted_at`, seeded by
   `INSERT … ON DUPLICATE KEY UPDATE`. Repositories resolve `short_name ↔ id` at the boundary, so
-  callers pass `short_name`. Two deliberate exceptions are in §5.
+  callers pass `short_name`. The deliberate exceptions are in §5.
 - **Money** is `DECIMAL(10,2)`, never `FLOAT`.
 - **Strict `sql_mode`.** Every connection sets MySQL 8.4's default strict mode itself
   (`common/db._SQL_MODE`): a value that does not fit its column is an error, never a silent
@@ -46,8 +46,7 @@ is the bug. Migrations are applied by `migrations/runner.py` (§6).
 
 ### Ownership and lifecycle
 
-Tenancy is by `user_id`, even though the app has one user today — it costs nothing now and is
-painful to retrofit. Rows reach the API only through owner-scoped queries, and a foreign key checks
+Tenancy is by `user_id`. Rows reach the API only through owner-scoped queries, and a foreign key checks
 *existence*, not *ownership*, so every write that references another row first checks it belongs to
 the caller (`repositories/_ownership.owns_row`). An id that exists but is someone else's is
 indistinguishable from one that does not exist.
@@ -58,7 +57,7 @@ indistinguishable from one that does not exist.
 | **Shared or owned, soft-deleted** — `user_id` NULL means shared | `message_templates` |
 | **Owned, append-only** — never updated or deleted | `status_events` |
 | **Owned, immutable once stored** | `email_messages` |
-| **Owned, hard-deleted or upserted in place** | `targets` (upsert key), `opportunity_responses` (a counter), `image_trusted_senders` (presence is the fact), `imap_folder_cursors` (a watermark) |
+| **Owned, hard-deleted or upserted in place** | `targets` (upsert key), `opportunity_responses` (a counter), `image_trusted_senders` (presence is the fact), `imap_folder_cursors` (a watermark), `mailboxes` (one row per user, reused on reconnect) |
 | **Join tables, hard-deleted** — no `user_id`; tenancy comes from both parents | `contact_organizations`, `opportunity_contacts` |
 | **Tenant root** | `users` (soft-delete column, never used) |
 | **Catalogs** | the 12 vocabularies in §3 |
@@ -88,6 +87,7 @@ erDiagram
     users ||--o{ talks : owns
     users ||--o{ materials : owns
     users ||--o{ signatures : owns
+    users ||--o| mailboxes : "owns (at most one)"
     users ||--o{ imap_folder_cursors : owns
     users ||--o{ image_trusted_senders : owns
     users ||--o{ message_templates : "owns (NULL = shared)"
@@ -255,6 +255,25 @@ erDiagram
         timestamp sent_at
         timestamp received_at
     }
+    mailboxes {
+        bigint id PK
+        bigint user_id FK "UK - one per user"
+        varchar address
+        varchar display_name
+        enum provider "google|microsoft|custom"
+        enum auth_kind "oauth|app_password"
+        varbinary credential_ciphertext "KMS-encrypted; NULL once disconnected"
+        text scopes "what the provider granted"
+        enum status "connected|needs_reconnect|disconnected"
+        varchar status_detail
+        int login_refusals "in a row; 0 after one works"
+        int generation "up on every connect and disconnect"
+        timestamp last_polled_at "NULL = never polled"
+        timestamp poll_queued_until "a polling message is waiting"
+        timestamp behind_since "NULL = last poll read everything"
+        timestamp poll_lease_until "one poll at a time"
+        timestamp reconnect_notified_at "NULL = owner not emailed"
+    }
     imap_folder_cursors {
         bigint id PK
         bigint user_id FK
@@ -370,7 +389,7 @@ Grouped by area. Each entry opens with its migration and lifecycle (see
 | People and venues | [`users`](#users) · [`organizations`](#organizations) · [`contacts`](#contacts) · [`contact_organizations`](#contact_organizations) |
 | Pipeline | [`opportunities`](#opportunities) · [`opportunity_contacts`](#opportunity_contacts) · [`opportunity_notes`](#opportunity_notes) · [`status_events`](#status_events) · [`opportunity_responses`](#opportunity_responses) |
 | Outreach | [`outreaches`](#outreaches) · [`message_templates`](#message_templates) · [`signatures`](#signatures) |
-| Email | [`email_threads`](#email_threads) · [`email_messages`](#email_messages) · [`imap_folder_cursors`](#imap_folder_cursors) · [`image_trusted_senders`](#image_trusted_senders) |
+| Email | [`email_threads`](#email_threads) · [`email_messages`](#email_messages) · [`mailboxes`](#mailboxes) · [`imap_folder_cursors`](#imap_folder_cursors) · [`image_trusted_senders`](#image_trusted_senders) |
 | Scheduling | [`follow_ups`](#follow_ups) · [`appointments`](#appointments) |
 | Goals and library | [`targets`](#targets) · [`talks`](#talks) · [`materials`](#materials) |
 
@@ -514,8 +533,11 @@ Indexes: `(user_id, occurred_at)`, `(contact_id, occurred_at)`,
 `(user_id, outreach_kind_id, occurred_at)` — the last serves the target rollups.
 
 #### `message_templates`
-*`0005` · shared or owned, soft-deleted.* `user_id NULL` is a shared template, editable in place;
-**Duplicate** writes a personal copy with `user_id` set. `body` holds merge fields (`[Name]`, …)
+*`0005` · shared or owned, soft-deleted.* `user_id NULL` is a shared template, which every user sees
+and none can edit or delete: only a migration changes one. **Duplicate** writes a personal copy with
+`user_id` set, and that copy belongs to its user. The shared ones are three neutral starters, named
+`Starter: …`, from `0021`. That migration also gave everyone who existed at the time their own copy of
+the three it retired; a user who joins later starts with none of their own. `body` holds merge fields (`[Name]`, …)
 resolved client-side for the copy-to-clipboard DM flow. Shared rows are visible to every user, which
 is why this table is not in `_OWNED_TABLES`.
 
@@ -567,18 +589,19 @@ email, a redelivered IMAP fetch or an overlapping poll structurally incapable of
 inbound ids to a stable digest rather than truncating them, so two ids sharing a prefix cannot
 collide.
 
-**An outbound message has two identities, and both are stored** (`0009`). SES *replaces* the
-`Message-ID` header the app mints, so the minted id exists only in this database and in the Sent
-copy the app appends to the mailbox:
+**An outbound message can have two identities, and both are stored** (`0009`). SES, which carried users'
+mail before they had their own mailboxes, *replaces* the `Message-ID` header the app mints, so for those
+messages the minted id exists only in this database and in the Sent copy the app appended. Google keeps
+the minted one:
 
 | Column | Is |
 |---|---|
-| `message_id` | the id minted **before** sending — the idempotency key, durable before SES is contacted (which is what makes the intent-first send safe), and what the Sent copy carries |
-| `external_message_id` | the header **as actually sent**, `<{provider-id}@email.amazonses.com>`. NULL for inbound mail. Written when the send is confirmed |
+| `message_id` | the id minted **before** sending — the idempotency key, durable before the provider is contacted (which is what makes the intent-first send safe), and what the Sent copy carries |
+| `external_message_id` | the header **as actually sent**, when the provider replaced it: `<{provider-id}@email.amazonses.com>`. NULL for mail sent through a user's own mailbox and for inbound mail. Written when the send is confirmed |
 
-`repositories.email_matching` matches an incoming `In-Reply-To` / `References` against **both**: an
-external reply chains on the provider's id, and a reply composed in the mailbox against the Sent
-copy chains on the minted one. Matching only `message_id` silently dropped every reply from anyone
+`repositories.email_matching` matches an incoming `In-Reply-To` / `References` against **both**: where the
+provider replaced the id, an external reply chains on the provider's, and a reply composed in the mailbox
+against the Sent copy chains on the minted one. Matching only `message_id` silently dropped every reply from anyone
 not already a tracked contact. `external_message_id` is deliberately **not** UNIQUE — a provider
 could reuse or omit one, and that must never block a send — and not named after SES, since only its
 derivation is provider-specific.
@@ -589,6 +612,40 @@ what arrived. `imap_folder` + `imap_uid` record provenance.
 
 Indexes: `(thread_id, COALESCE(sent_at, received_at))`, `(user_id, message_id)` unique,
 `(in_reply_to)`, `(external_message_id)`.
+
+#### `mailboxes`
+*`0019` · owned, updated in place.* The mailbox a user sends from and receives into,
+`UNIQUE(user_id)`. No setting names a mailbox: the API sends from the caller's row, and the poller polls
+the rows that are `connected`. The table starts empty, because an address is personal data and does not
+belong in a migration, so each user connects their own in Settings.
+
+- **The credential is never plain text.** `credential_ciphertext` is a refresh token or app password
+  encrypted with KMS, so a copy of the database is not enough to read it.
+  `ck_mailboxes_connected_has_credential` refuses `connected` without one.
+- **Disconnecting erases it.** `ck_mailboxes_disconnected_is_erased` refuses `disconnected` while a
+  ciphertext is still stored. The row stays, and reconnecting updates it, so there is no
+  `deleted_at`: a tombstone would block the unique key.
+- `status_detail` says why a mailbox needs attention. It never holds message content, a
+  correspondent's address or a credential.
+- **One user per address.** `uq_mailboxes_address` indexes
+  `IF(status = 'disconnected', NULL, address)`, so two users cannot hold the same mailbox and compete
+  for its Import folder, and disconnecting frees the address. It compares addresses as written, ignoring
+  case, so two spellings a provider treats as one mailbox are not caught.
+- **`generation` is a fencing token.** A poll takes a few seconds, and its user may reconnect, switch
+  address or disconnect meanwhile. Each raises `generation`. Every write a poll makes names the value it
+  read at the start and does nothing if that is out of date; for rows in other tables,
+  `repositories/mailboxes.lock_if_current` locks this row first in the same transaction.
+- `login_refusals` counts refused logins in a row, because one refusal can clear up by itself.
+- `last_polled_at` means last *tried*, failures included. It is NULL until the first poll.
+- **`poll_lease_until` lets one polling run at a time claim a mailbox.** It is an expiry, so a run that
+  crashed cannot block the mailbox for good.
+- **`poll_queued_until`** (`0020`) means a polling message is already waiting, so the mailbox is not queued
+  again. It lasts as long as a message lives in the queue, so a lost message only delays the mailbox. It
+  is set before the message is sent and cleared when a run claims the mailbox.
+- **`behind_since`** (`0020`) is when a poll first left mail behind. It keeps that first time until a poll
+  reads every folder to its end, so an alarm can tell a mailbox that is not catching up from a short
+  backlog.
+- `reconnect_notified_at` records that the owner was emailed about a refused sign-in.
 
 #### `imap_folder_cursors`
 *`0008` · owned, upserted watermark.* One row per polled folder, `UNIQUE(user_id, folder_name)`.
@@ -817,9 +874,10 @@ and flags.
 
 Places where the schema departs from a convention, and why:
 
-1. **`ENUM` instead of a catalog — twice.** `targets.cadence` (`weekly|monthly|quarterly`) and
-   `email_messages.direction` / `email_threads.last_direction` (`out|in`). A two- or three-row
-   vocabulary with no extra columns and no prospect of user extension does not earn a table.
+1. **`ENUM` instead of a catalog, in three places.** `targets.cadence` (`weekly|monthly|quarterly`),
+   `email_messages.direction` / `email_threads.last_direction` (`out|in`), and `mailboxes`
+   (`provider`, `auth_kind`, `status`). A two- or three-row vocabulary with no extra
+   columns and no prospect of user extension does not earn a table.
 2. **`follow_ups` has no `status` column** — `completed_at IS NULL` is the pending state. One fact
    in two columns guarantees they eventually disagree.
 3. **`appointments.scheduled_at` is a `DATETIME`**, the only one in the schema. MySQL converts a
@@ -830,8 +888,8 @@ Places where the schema departs from a convention, and why:
    internationalized addresses as one sender.
 5. **Some owned tables are hard-deleted** (see [Ownership and lifecycle](#ownership-and-lifecycle)):
    join tables, the `targets` upsert, the `opportunity_responses` counter and
-   `image_trusted_senders`. In each, a tombstone would either block the natural key or mean the same
-   thing as an absent row.
+   `image_trusted_senders`. `mailboxes` has no `deleted_at` either; its row is reused. In each, a
+   tombstone would either block the natural key or mean the same thing as an absent row.
 6. **Template purpose and channel are separate axes.** A template has a `channel_id →
    outreach_channels` (how it is sent) *and* a `message_template_kind_id` (its purpose). An early
    design had one "channel" column whose values mixed the two (`dm`, `email`, `power_partner`);
@@ -881,3 +939,6 @@ function on every deploy) in version order, forward-only. The runner's rules:
 | `0016_image_trusted_senders.sql` | `image_trusted_senders` |
 | `0017_material_description.sql` | `materials.description`, and detaching materials from removed talks |
 | `0018_recorded_status.sql` | the `recorded` status, between Booked and Delivered (catalog row only) |
+| `0019_mailboxes.sql` | `mailboxes` |
+| `0020_mailbox_poll_queue.sql` | `mailboxes.poll_queued_until` and `behind_since` |
+| `0021_shared_templates.sql` | neutral shared templates; each existing user gets a copy of the old ones (rows only) |
