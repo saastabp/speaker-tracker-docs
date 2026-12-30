@@ -4,7 +4,7 @@
 over TLS with IAM database authentication. Every table is `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 COLLATE=utf8mb4_0900_ai_ci` (one column-level exception, §5).
 
-**The schema is exactly what `backend/src/migrations/0001`–`0022` build.** This document describes
+**The schema is exactly what `backend/src/migrations/0001`–`0023` build.** This document describes
 it and explains why it is shaped that way; when the two disagree, the migrations win and this file
 is the bug. Migrations are applied by `migrations/runner.py` (§6).
 
@@ -128,7 +128,7 @@ erDiagram
         varchar cognito_sub UK
         varchar email
         varchar display_name
-        varchar timezone "default Pacific/Honolulu"
+        varchar timezone "nullable: none chosen"
     }
     organizations {
         bigint id PK
@@ -406,9 +406,11 @@ first-authenticated-request upsert (`handlers/context.py` → `repositories/user
 idempotent), which is the **source of truth** for the row. No Cognito `post_confirmation` trigger is
 used: an administrator-created user is pre-confirmed, so such a trigger may never fire.
 
-`timezone` defaults to `Pacific/Honolulu`, but the per-request `X-User-Timezone` header is what the
-API applies (`SET time_zone`), and every date-bucketed metric depends on it — in Hawaiʻi "today"
-rolls over 10 hours away from UTC.
+`timezone` is reserved for a timezone setting that does not exist yet. NULL means the user has not
+chosen one, which today is everyone (`0023`), and nothing reads the column. The API applies the
+per-request `X-User-Timezone` header instead (`SET time_zone`), falling back to UTC when it is
+missing or invalid. Every date-bucketed metric depends on it — in Hawaiʻi "today" rolls over 10
+hours away from UTC.
 
 #### `organizations`
 *`0002` · owned, soft-deleted.* Venues, organizations, podcasts, expos. Holds three **research**
@@ -948,3 +950,4 @@ function on every deploy) in version order, forward-only. The runner's rules:
 | `0020_mailbox_poll_queue.sql` | `mailboxes.poll_queued_until` and `behind_since` |
 | `0021_shared_templates.sql` | neutral shared templates; each existing user gets a copy of the old ones (rows only) |
 | `0022_warm_templates.sql` | the `warm_outreach` template purpose and two shared starters for it (rows only) |
+| `0023_user_timezone_optional.sql` | `users.timezone` becomes nullable with no default, and existing values are cleared |
