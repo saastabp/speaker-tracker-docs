@@ -703,7 +703,7 @@ Deploy commands, ordering and post-deploy checks are in [OPERATIONS.md](OPERATIO
 
 | Function | Memory | Timeout | Reserved concurrency | Trigger |
 |---|---|---|---|---|
-| `api` | 1024 MB | 15 s | 5 in production, none in sandbox | API Gateway |
+| `api` | 1024 MB | 15 s | 15 in production, none in sandbox | API Gateway |
 | `migrate` | 512 MB | 300 s | 1 in production, none in sandbox | CDK `Trigger` on deploy |
 | `mail-dispatch` | 512 MB | 55 s | none | EventBridge rule, every minute |
 | `imap-poll` | 512 MB | 120 s | none; its queue starts at most 5 at once | SQS, batch size 1 |
@@ -712,9 +712,11 @@ Deploy commands, ordering and post-deploy checks are in [OPERATIONS.md](OPERATIO
 
 All are Python 3.12 on arm64, built from one backend bundle, each with its own log group.
 1024 MB for the API is deliberate: CPU scales with memory, so imports and pydantic run roughly twice as
-fast as at 512 MB for about the same cost. Reserved concurrency 5 bounds connections to the shared
-micro instance, and the 15 s timeout stays under API Gateway's 30 s integration limit, so the
-function's own timeout is the one that reports. No provisioned concurrency — it is not worth paying to
+fast as at 512 MB for about the same cost. Its reserved concurrency bounds connections to the shared
+micro instance. It was 5 until two people using the app at once reached it: a page sends several
+requests together, and AWS refuses any over the limit. An infrastructure test keeps production's total
+within its share of the database's connections. The 15 s timeout stays under API Gateway's 30 s
+integration limit, so the function's own timeout is the one that reports. No provisioned concurrency — it is not worth paying to
 save a few users a cold start.
 
 ### 6.2 Alarms

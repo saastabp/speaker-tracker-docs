@@ -242,7 +242,9 @@ Production only, but they cover **every** app in the account and region, sandbox
   Service Quotas now, because it can take time, then update `accountConcurrency` in `config.ts`.
 - **`lambda-throttles`** — AWS refused to start a run. Find the function under *Throttles*. If
   `lambda-concurrency` is on too, the account's limit is used up. If not, the function reached its own
-  reserved limit, such as the API's 5 in production, which means a user saw an error.
+  reserved limit, such as the API's 15 in production. The app retries a failed page load once, but not a
+  save or a send, so a user may have seen an error. If it keeps happening, raise `reservedConcurrency` in
+  `infra/cdk/lib/config.ts`, **after** checking that the database can take the extra connections.
 
 ### `followup-failures` — a reminder email gave up
 
