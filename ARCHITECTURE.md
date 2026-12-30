@@ -213,6 +213,7 @@ backend/src/
                     mail_ingest.py  decides on one received message and saves it
                     mail_transport.py  how a user's email leaves: their mailbox, or simulated
                     app_email.py  the app's own email, through SES
+                    user_deletion.py  closes, then erases, a user; run by scripts/delete_user.py
   core/           pure business logic
                     opportunities  status transitions, the closed_at predicate
                     outreach       outreach-kind inference
@@ -232,6 +233,7 @@ backend/src/
                     email_imports  the pending-import queue and its link actions
                     imap_cursors   per-folder poll watermarks
                     mailboxes      each user's connection, and who polls it when
+                    user_data      every table, and whether deleting a user clears it
   models/         pydantic request/response models; limits.py holds the shared size caps
   migrations/     runner.py + forward-only .sql (DATABASE.md §6)
   common/         the edge
@@ -246,6 +248,7 @@ backend/src/
                     mail_providers  each supported provider's servers and limits
                     mailbox_login  tries both sign-ins before a mailbox is saved
                     mailbox_credentials  KMS encryption of each mailbox's password
+                    logins     Cognito accounts: find, disable, delete (administration only)
                     http · auth · errors · tz · logger · aws
 ```
 

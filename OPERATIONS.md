@@ -309,8 +309,28 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
   `admin-create-user`; the app's `users` row is created on their first signed-in request. A user who
   has never set a password cannot use *Forgot password* (Cognito sends nothing), so setting a
   temporary password directly is the reliable route. They then connect their own mailbox (above).
+- **Delete a user.** Two steps, at least 65 minutes apart, because someone already signed in stays signed
+  in for up to an hour after their login is disabled. Run them from `backend/` with an administrator's AWS
+  login. Each shows what the user has and changes nothing until their email address is typed again; add
+  `--dry-run` to stop after showing it.
+
+  ```bash
+  PYTHONPATH=src uv run python scripts/delete_user.py close <email> --profile <profile>
+  PYTHONPATH=src uv run python scripts/delete_user.py erase <email> --profile <profile>
+  ```
+
+  `close` disables the login and disconnects the mailbox, which erases its password. To undo it, run
+  `aws cognito-idp admin-enable-user --user-pool-id <pool> --username <email>`; the user then connects
+  their mailbox again. `erase` permanently deletes their reminders, stored files, database rows and login,
+  in that order, and refuses until the account has been closed for long enough. If a run stops partway, run
+  the same command again.
+
+  It cannot reach the automatic database backups, which expire after 7 days; **manual snapshots, which
+  never expire** and have to be deleted by hand; the logs, kept for 3 months in production; or email
+  already sent to other people, another user included.
 - **Read a production value.** Production data is reached only through the shared instance's own
-  access path (see `OPERATIONS.local.md`); nothing in this repository connects to it.
+  access path (see `OPERATIONS.local.md`). Nothing in this repository connects to it except the script
+  that deletes a user (above).
 - **Switch user in the sandbox.** Use the *Sandbox user* selector at the bottom of the sidebar, or open
   `/?user=2`. Each browser tab keeps its own user, so two tabs can be two people. Mail between them is
   delivered inside the app; add `+import` to the mailbox name to try the Import folder.
@@ -327,8 +347,9 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
   nothing else stands in the way. It writes rows directly, so nothing is sent and nothing is
   scheduled. Seeded follow-ups have email reminders off, and every sample address is an SES
   mailbox-simulator address, which accepts mail and delivers none, apart from each user's contact
-  for the other. The data lives in `backend/scripts/sample_data/`, and `tests/test_sample_data.py`
-  fails if a migration adds a table the reset does not clear.
+  for the other. The data lives in `backend/scripts/sample_data/`. The reset clears the tables listed in
+  `repositories/user_data.py`, except the user and their mailbox, and `tests/test_user_deletion.py`
+  fails if a migration adds a table that is not listed there.
 
 ---
 

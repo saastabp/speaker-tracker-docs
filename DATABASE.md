@@ -66,6 +66,11 @@ indistinguishable from one that does not exist.
 Soft-deleted rows are filtered by `deleted_at IS NULL` in every read; nothing is ever un-deleted
 through the API.
 
+Deleting a user is the exception to all of this: it permanently removes their rows from every table,
+soft-deleted and append-only ones included (OPERATIONS.md §4). **A migration that adds a table must list
+it in `repositories/user_data.py`**, as deleted with the user or as holding no user data. A test fails
+until it does.
+
 ---
 
 ## 1. ER diagram
