@@ -272,3 +272,8 @@ and the frontend uses the bounds the server sends.
   gets at most one plain "behind-the-scenes" line. The section it goes under decides the next
   version number (see [OPERATIONS.md](OPERATIONS.md#1-deploying)), and the app shows the released
   entries as its version history.
+- **A change to what people see or do updates `frontend/USER-GUIDE.md` in the same commit.** It is the guide
+  the app shows at `/help`. Bold there is only for names on the screen, so that a test can catch a rename;
+  a new page needs a section; and a release that changes something is refused while the guide is as it was,
+  unless the changelog says why. No check can tell whether a step is still right, so read the section when
+  you change what it describes.

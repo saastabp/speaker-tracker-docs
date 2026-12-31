@@ -214,6 +214,7 @@ backend/src/
                     mail_transport.py  how a user's email leaves: their mailbox, or simulated
                     app_email.py  the app's own email, through SES
                     user_deletion.py  closes, then erases, a user; run by scripts/delete_user.py
+                    user_export.py  a ZIP of everything a user has; run by scripts/export_user.py
   core/           pure business logic
                     opportunities  status transitions, the closed_at predicate
                     outreach       outreach-kind inference
@@ -821,7 +822,11 @@ frontend/src/
 | `/appointments` | Logged meetings; upcoming and past |
 | `/templates`, `/targets`, `/talks` | Message templates, targets, talks and materials |
 | `/settings` | The user's own mailbox: connect, reconnect or disconnect it |
-| `/privacy` | What the app stores, reads, keeps and shares. The only page outside `AppShell`, so it opens without signing in. A change to how user data is handled must update it |
+| `/privacy` | What the app stores, reads, keeps and shares. A change to how user data is handled must update it |
+| `/help` | The user guide |
+
+`/privacy` and `/help` are outside `AppShell` (they use `PublicPage`), so they open without signing in. The
+sidebar's Help menu links to both, signed in or not, and holds the feedback email and the version history.
 
 **TanStack Query owns server state.** The optimistic kanban drag (move card → `PATCH
 /opportunities/{id}/status` → roll back on failure) is why it is not optional. Mutations invalidate
@@ -831,7 +836,13 @@ refresh. Window-focus refetching is off, so every write must invalidate what it 
 **Server-owned ordering.** Stage order, labels and funnel composition come from `/catalogs` and
 `/funnel`; the frontend never hardcodes a stage name.
 
-**Version history is built in, not fetched.** The version label at the foot of the sidebar opens the
+**The user guide is built in, and checked against the app.** `frontend/USER-GUIDE.md` is imported the same
+way as the version history below, so the guide always describes the build it is in. `src/guide.test.ts`
+fails when a page in the route table has no section, or when a name in bold is not on any screen;
+`npm run release` refuses a release that changes what people do while the guide is as it was
+([CODING-GUIDELINES.md §9](CODING-GUIDELINES.md#9-documentation)).
+
+**Version history is built in, not fetched.** *What's new* in the Help menu opens the
 release history. `frontend/CHANGELOG.md` is imported into the main bundle at build time (`?raw`), so
 a build always shows the history it was built with: it cannot 404, be served stale from a cache, or
 describe another deploy. A lazy chunk would save a few kilobytes and add a failure — a tab left open

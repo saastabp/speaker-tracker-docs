@@ -42,7 +42,7 @@ Deploys are manual; CI never deploys.
    production deploy will apply, compare what **production** is running with what is shipping — not
    just the last commit, which may not be the only undeployed one.
 
-**Releases.** The version shown at the foot of the sidebar comes only from `frontend/package.json`,
+**Releases.** The version shown in the app's Help menu comes only from `frontend/package.json`,
 and every version has an entry in `frontend/CHANGELOG.md`, which the app shows as its version
 history. Changes are added under `## [Unreleased]` as they are made. To release them:
 
@@ -54,7 +54,9 @@ npm run release -- --apply       # sets it in package.json and the lockfile, dat
 
 The bump follows the `[Unreleased]` sections — `Breaking` or `Removed` is major, `Added` minor,
 anything else patch — unless `--apply --bump major|minor|patch`, or a `<!-- release: … -->` line
-under `[Unreleased]`, chooses otherwise. An empty `[Unreleased]` is refused. Commit `package.json`,
+under `[Unreleased]`, chooses otherwise. An empty `[Unreleased]` is refused. So is one that adds, changes
+or removes something while `frontend/USER-GUIDE.md` is as it was in the last release, unless a
+`<!-- guide: … -->` line under `[Unreleased]` says why the guide is still right. Commit `package.json`,
 `package-lock.json` and `CHANGELOG.md` together, then deploy. Never edit the lockfile's version by
 hand. A frontend test fails when the newest changelog release is not the package version, so a bump
 without its history, or history without its bump, cannot pass CI.
@@ -328,9 +330,20 @@ A reminder exhausted its retries (5 attempts over 2 hours) and was dead-lettered
   It cannot reach the automatic database backups, which expire after 7 days; **manual snapshots, which
   never expire** and have to be deleted by hand; the logs, kept for 3 months in production; or email
   already sent to other people, another user included.
+- **Give a user a copy of their data.** Run this from `backend/` with an administrator's AWS login. It only
+  reads, on a database session that refuses writes, and makes one ZIP outside the repository.
+
+  ```bash
+  PYTHONPATH=src uv run python scripts/export_user.py <email> ~/Downloads/<name>.zip --profile <profile>
+  ```
+
+  The ZIP has a CSV for each kind of record, their stored emails as `.eml` files, their uploaded files, and a
+  README for them. Records they deleted in the app are included, with the date. The mailbox password is not.
+  It holds private data, other people's included: send it over something they alone can open, then delete it.
+  To export someone who is leaving, run it before `erase`.
 - **Read a production value.** Production data is reached only through the shared instance's own
-  access path (see `OPERATIONS.local.md`). Nothing in this repository connects to it except the script
-  that deletes a user (above).
+  access path (see `OPERATIONS.local.md`). Nothing in this repository connects to it except the scripts
+  that delete and export a user (above).
 - **Switch user in the sandbox.** Use the *Sandbox user* selector at the bottom of the sidebar, or open
   `/?user=2`. Each browser tab keeps its own user, so two tabs can be two people. Mail between them is
   delivered inside the app; add `+import` to the mailbox name to try the Import folder.
