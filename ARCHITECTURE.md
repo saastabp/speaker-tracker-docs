@@ -821,6 +821,7 @@ frontend/src/
 | `/appointments` | Logged meetings; upcoming and past |
 | `/templates`, `/targets`, `/talks` | Message templates, targets, talks and materials |
 | `/settings` | The user's own mailbox: connect, reconnect or disconnect it |
+| `/privacy` | What the app stores, reads, keeps and shares. The only page outside `AppShell`, so it opens without signing in. A change to how user data is handled must update it |
 
 **TanStack Query owns server state.** The optimistic kanban drag (move card → `PATCH
 /opportunities/{id}/status` → roll back on failure) is why it is not optional. Mutations invalidate
