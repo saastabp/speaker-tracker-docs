@@ -60,6 +60,7 @@ effort and conversion was the weakest part of the speaker's process before the a
 - **Closing.** A gig closes as **Delivered** (and paid — below), **Cancelled** (was booked, then fell
   through — still counts as a booking) or **Lost / Passed** (did not convert). Closing asks for a
   reason. Closed gigs leave the board for **History**; *Show closed* peeks at recently closed cards.
+  A closed gig is read-only until **Reopen…** puts it back on the board at an open stage.
 - **Money.** Each gig records a comp type (**Paid / Pro bono / Trade**), a fee and currency, a payment
   status (Unbilled → Invoiced → Partial → Paid, or N/A) and a paid-on date. **Pro bono is
   first-class** and counts as a booking. **A delivered gig stays on the board until it is paid**, so

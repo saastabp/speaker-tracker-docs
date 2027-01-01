@@ -66,8 +66,8 @@ Built and covered by tests, but never observed end to end:
   [OPERATIONS.md](OPERATIONS.md#followup-failures--a-reminder-email-gave-up).
 - **No production smoke test.** Production is checked by hand after each deploy.
 - **Mockup items to re-check against the app** (from the archived UX reconciliation, whose DEFER
-  tags predate several slices): reopening a closed gig, an invoice date and number, the payment
-  method, template usage counts, attaching a venue while creating a contact.
+  tags predate several slices): an invoice date and number, the payment method, template usage
+  counts, attaching a venue while creating a contact.
 
 ## Maintenance
 

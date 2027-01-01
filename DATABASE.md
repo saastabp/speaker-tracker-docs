@@ -844,7 +844,8 @@ The payment gate applies **only to `delivered`**: a delivered-but-unpaid gig **s
 board** so it is not lost before it is collected. Cancelled and Lost close immediately.
 
 `closed_at` is written whenever a status or payment change makes the predicate true, and cleared if
-it becomes false again (a payment status corrected back to `invoiced`). The board shows
+it becomes false again (a payment status corrected back to `invoiced`, or a closed gig reopened at a
+non-terminal stage). The board shows
 `closed_at IS NULL`; History shows `closed_at IS NOT NULL`. It is stored rather than a generated
 column because the predicate depends on columns in *other tables*
 (`is_terminal`, `is_settled`), which a generated column cannot reference.
