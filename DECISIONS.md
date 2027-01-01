@@ -35,9 +35,13 @@ bounded: the API by reserved concurrency, mail polling by its queue.
 **Same-origin CloudFront** *(2026-07)*. The SPA and `/api/*` share one distribution, with a CloudFront
 Function stripping `/api`. *Why:* no CORS and no environment-specific API URL in the build.
 
-**CDK in TypeScript, explicit routes** *(2026-07)*. Every route is declared (87 today) rather than
-`ANY /{proxy+}`. *Why:* `/health` can stay unauthenticated while everything else carries the
-authorizer, and the gateway rejects unknown paths itself.
+**CDK in TypeScript, explicit routes** *(2026-07)*. Every route is declared (86 today) rather than
+`ANY /{proxy+}`. *Why:* the gateway rejects unknown paths itself, so a bad call never uses a Lambda
+slot.
+
+**No health-check route** *(2026-12)*. `/health` was the one route open without a login, and nothing
+called it. *Why removed:* in production every request without a valid login now stops at the gateway.
+It also never touched the database, so it couldn't show that the app was working; the alarms do that.
 
 **Strong cross-stack references** *(2026-07)*. `cdk.json` sets `defaultCrossStackReferences` to
 `strong`, against the recommended default. *Why:* with weak references a recreated API left

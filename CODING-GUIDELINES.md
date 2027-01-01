@@ -79,7 +79,8 @@ Three layers plus an edge layer; **dependencies point inward**.
     session state. A CI grep enforces this; ruff cannot see the call.
   - `autocommit=True`; wrap multi-statement writes in `with transaction(conn):`, or a handler that
     raises mid-write leaves locks held into the next invocation.
-  - Never connect at import time — a database outage should fail `/catalogs`, not `/health`.
+  - Never connect at import time — a database outage should fail the request with a logged 500, not
+    stop the whole function from starting.
   - TLS verifies both the certificate **and** the hostname (`ssl_verify_identity=True`).
 - **"Now" comes from the database** (`common/db.db_now_local`) — the same clock that stamps every
   stored timestamp, already in the user's zone.

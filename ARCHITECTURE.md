@@ -38,7 +38,7 @@ flowchart TB
         APIB["/api/* behavior<br/>CloudFront Function strips /api"]
     end
 
-    APIGW["API Gateway HTTP API<br/>87 explicit routes<br/>Cognito JWT authorizer in production"]
+    APIGW["API Gateway HTTP API<br/>86 explicit routes<br/>Cognito JWT authorizer in production"]
 
     subgraph Lambdas["ONE API function — Python 3.12, arm64, outside any VPC"]
         LH["app.py — APIGatewayHttpResolver<br/>handlers/*.py are Router modules"]
@@ -297,15 +297,14 @@ WARNING, else INFO). `log_event` is never enabled — the raw event carries the 
 ## 3. API routes
 
 Every route is a **`Router` module inside the one API function**, registered in `app.py`. The
-`ROUTES` table in `infra/cdk/lib/api-stack.ts` declares all **87** path/method pairs on the HTTP API
-and decides, per route, whether the JWT authorizer applies.
+`ROUTES` table in `infra/cdk/lib/api-stack.ts` declares all **86** path/method pairs on the HTTP API.
+In production every one of them carries the JWT authorizer.
 
-**Routes are explicit, not `ANY /{proxy+}`:** `/health` stays unauthenticated for uptime checks, and
-the gateway rejects unknown paths itself.
+**Routes are explicit, not `ANY /{proxy+}`:** the gateway itself rejects an unknown path, a wrong
+method or, in production, a missing or invalid login, without running the Lambda.
 
 | Router module | Routes |
 |---|---|
-| `health.py` | GET `/health` — **no authorizer** |
 | `catalogs.py` | GET `/catalogs` |
 | `organizations.py` | GET/POST `/organizations`, GET/PUT/DELETE `/organizations/{id}` |
 | `contacts.py` | GET/POST `/contacts`, GET/PUT/DELETE `/contacts/{id}` |
