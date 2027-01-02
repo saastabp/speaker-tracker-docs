@@ -467,7 +467,9 @@ other end.
 **Folders are created by the app, never typed.** On every poll the poller lists, and if missing
 creates **and subscribes**, `Speaker Tracker/Import` and `Speaker Tracker/Processed` — an
 unsubscribed folder may not appear in the mail client, which looks exactly like a folder that was
-never created.
+never created. It does the same for `Speaker Tracker` itself, because Gmail allows the two without a
+parent and Thunderbird then hides them; if a server refuses the parent, that is logged and polling
+goes on.
 
 **Ordering that is not interchangeable.** An imported message is ingested and committed *before* it
 is moved out of Import; moving first would file it into Processed, which nothing reads, with no row

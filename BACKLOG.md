@@ -58,8 +58,6 @@ Built and covered by tests, but never observed end to end:
 
 - **The broken-`References` fallback** (sender + normalized subject + time window) threading a real
   message.
-- **The Import and Processed folders appearing in a mail client that filters by subscription** (the
-  app creates *and subscribes* them; verified only in webmail, which ignores subscriptions).
 - **Inbound mail never creates an outreach row** — true of all traffic so far, but never asserted as
   its own live check.
 - **The dead-letter message shape** for a failed reminder — no reminder has failed yet; see
